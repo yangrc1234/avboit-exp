@@ -18,7 +18,7 @@ cbuffer VdbSamplingConstants : register(b3)
     uint3 VdbSize;
     uint VdbPayloadOffset;
     uint3 VdbGrid;
-    uint VdbSkipEnabled;
+    uint VdbActiveListOffset;
     uint3 VdbFootprintSize;
     float VdbAmbientColumnScale;
 #if VDB_RAY_HULL
@@ -41,14 +41,6 @@ uint3 VdbBrickGrid()
     return VdbGrid;
 #else
     return (SmokeVoxelSize() + 3) / 4;
-#endif
-}
-bool VdbSkippingEnabled()
-{
-#if SPECIALIZED_VDB
-    return VdbSkipEnabled != 0;
-#else
-    return (SmokeBricks[0] & 1u) != 0;
 #endif
 }
 uint VdbEntry(uint index)
@@ -212,7 +204,7 @@ float SmokeEmptyRun(float3 uv, float3 direction, out float recheckDistance)
 {
     recheckDistance = 0.;
     bool gameplay = SmokeStorageKind() >= 256;
-    if (gameplay ? SmokeBricks[7] == 0 : !VdbSkippingEnabled())
+    if (gameplay ? SmokeBricks[7] == 0 : SmokeStorageKind() == 0)
         return 0.;
     float3 size = SmokeVoxelSize();
     float3 p = clamp(uv * size - .5, 0., size - 1.), d = direction * size;

@@ -239,6 +239,19 @@ F3 ActorAnimation(unsigned actor) const
         offset[0] += 1.5f * std::sin(time * .6f);
     return offset;
 }
+F3 VdbWorldCorner(unsigned object, const avboit::VdbRayHull &support, unsigned corner) const
+{
+    const auto &actor = actors[object];
+    const auto &extent = vertices[actor.firstRecord + 3];
+    F3 local;
+    for (unsigned axis = 0; axis < 3; ++axis)
+        local[axis] = (2.f * ((corner & (1u << axis)) ? support.axisHi[axis] : support.axisLo[axis]) - 1.f) * extent[axis];
+    auto world = avboit::Rotate(avboit::RotationBasis(actor.rotation), local);
+    auto motion = ActorAnimation(object);
+    for (unsigned axis = 0; axis < 3; ++axis)
+        world[axis] += vertices[actor.firstRecord][axis] + motion[axis];
+    return world;
+}
 void ActorDisplayBounds(unsigned actor, F3 &low, F3 &high, F3 &center) const
 {
     auto offset = ActorAnimation(actor);
@@ -247,6 +260,22 @@ void ActorDisplayBounds(unsigned actor, F3 &low, F3 &high, F3 &center) const
         low[c] = actors[actor].lower[c] + offset[c];
         high[c] = actors[actor].upper[c] + offset[c];
         center[c] = actors[actor].position[c] + offset[c];
+    }
+    if (actors[actor].vdb && uploadedSmokeFrame >= 0 && !smokeFrameHulls.empty())
+    {
+        const auto &support = smokeFrameHulls.at(uploadedSmokeFrame);
+        low = high = center;
+        if (support.axisLo[0] > support.axisHi[0]) return;
+        low = high = VdbWorldCorner(actor, support, 0);
+        for (unsigned corner = 1; corner < 8; ++corner)
+        {
+            auto world = VdbWorldCorner(actor, support, corner);
+            for (unsigned a = 0; a < 3; ++a)
+            {
+                low[a] = std::min(low[a], world[a]);
+                high[a] = std::max(high[a], world[a]);
+            }
+        }
     }
 }
 void DrawActorGizmo()
@@ -420,6 +449,28 @@ void DrawActorEditor()
     {
         ImGui::SeparatorText("VDB animation");
         ImGui::TextWrapped("Asset: %s", a.vdb->asset.c_str());
+        const std::filesystem::path asset(a.vdb->asset);
+        const auto folder = asset.filename();
+        if (asset.parent_path().filename() == "jangafx-smoke" &&
+            (folder == "sequence128-4bit" || folder == "sequence64-4bit"))
+        {
+            bool half = folder == "sequence64-4bit";
+            const auto other = asset.parent_path() / (half ? "sequence128-4bit" : "sequence64-4bit");
+            if (ImGui::Checkbox("Half voxel resolution (64 cubed)", &half))
+            {
+                if (std::filesystem::is_regular_file(other / "sequence.txt"))
+                {
+                    runtimeError.clear();
+                    a.vdb->asset = other.string();
+                    rebuildRequested = preserveMaterialsOnRebuild = true;
+                }
+                else
+                    runtimeError = "VDB sequence not installed: " + other.string();
+            }
+            uiHalfVoxel = ImGui::GetItemRectMin();
+            uiHalfVoxel.x += 7.f;
+            uiHalfVoxel.y += 7.f;
+        }
         ImGui::Checkbox("Play", &a.vdb->playing);
         ImGui::SameLine();
         ImGui::Checkbox("Loop", &a.vdb->loop);

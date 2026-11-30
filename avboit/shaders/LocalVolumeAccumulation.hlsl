@@ -304,34 +304,6 @@ float2 VdbHullInterval(VolumeVaryings i, float2 uv, float rayZ, float2 bounds)
 }
 #endif
 
-#if VDB_GROUP_MARCH
-#include "VdbGroupGeometry.hlsli"
-float2 GroupInterval(VolumeVaryings i, float2 uv, float rayZ, float2 interval)
-{
-    float3 lo, hi;
-    VdbGroupBounds(i.groupIndex, lo, hi);
-    float3 scale = VdbSize / (2. * i.extent);
-    float3 p = VolumeLocal(i, Camera[0].xyz - i.center) * scale + .5 * VdbSize;
-    float3 v = VolumeLocal(i, WorldRay(uv)) * scale / rayZ;
-    // The slab is a conservative scheduling bound. Density taps enforce ownership.
-    lo -= .0005;
-    hi += .0005;
-    [unroll] for (uint axis = 0; axis < 3; ++axis)
-    {
-        if (v[axis] == 0.)
-        {
-            if (p[axis] < lo[axis] || p[axis] > hi[axis])
-                return float2(1., 0.);
-        }
-        else
-        {
-            float2 hit = (float2(lo[axis], hi[axis]) - p[axis]) / v[axis];
-            interval = float2(max(interval.x, min(hit.x, hit.y)), min(interval.y, max(hit.x, hit.y)));
-        }
-    }
-    return interval;
-}
-#endif
 
 VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
 {
@@ -367,28 +339,6 @@ VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
     uint budget = max(uint(Camera[10].w), 4u);
     uint firstStep = 0;
     float emptyUntil = -1., recheckAt = -1.;
-#if VDB_GROUP_MARCH
-    float2 group = GroupInterval(i, uv, rayZ, interval);
-    stopZ = valid && group.y >= group.x ? min(stopZ, group.y) : -1.;
-    if (QuadMaximum(stopZ) <= z)
-        return o;
-    emptyUntil = group.x;
-#if QUAD_T == 1
-    // Start on an actor block boundary before this group. Replaying from the
-    // actor entry is required if T changes the step size or an interface cuts a block.
-    float fixedDz = Camera[10].x * centerRayZ;
-    float limit = QuadMinimum(stopZ > z ? group.x : end);
-    if (Camera[10].z == 1. && fixedDz >= (end - z) / budget &&
-        QuadMinimum(valid && interfaceZ > z ? interfaceZ : end) >= limit)
-    {
-        uint blocks = min(uint(max(0., floor((limit - z) / (4. * fixedDz)))), budget / 4u);
-        if (blocks && z + blocks * (4. * fixedDz) > limit)
-            --blocks;
-        z += blocks * (4. * fixedDz);
-        firstStep = 4u * blocks;
-    }
-#endif
-#endif
 #if VDB_RAY_HULL
     // Keep the original AABB lattice, T anchors, budget and interface cuts.
     // The hull proves an empty prefix and a stopping point, never a new sample origin.
@@ -446,16 +396,16 @@ VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
     // Up to four interface cuts may split a block without consuming the tail.
     [loop] for (uint step = firstStep; step < budget + 16u && z < end; step += 4u)
     {
-#if SPECIALIZED_VDB && !(VDB_GROUP_MARCH && QUAD_T == 1)
+#if SPECIALIZED_VDB
         // Only jump on a fixed lattice. With T-dependent step growth, omitted
         // queries could change subsequent sample positions even in empty space.
         if (Camera[10].z == 1. && step < budget)
         {
-#if QUAD_T == 3 && !VDB_GROUP_MARCH
+#if QUAD_T == 3
             uint lane = (rasterPixel.x & 1u) + 2u * (rasterPixel.y & 1u);
             bool needsProof = valid && z < stopZ && max(z, interval.x) >= recheckAt;
             uint leader = uint(QuadMinimum(needsProof ? float(lane) : 4.));
-            if (leader < 4 && VdbSkippingEnabled())
+            if (leader < 4)
             {
                 float boxEnd = QuadEmptyBoxEnd(i, uv, rayZ, max(z, interval.x), leader, lane);
                 if (needsProof && boxEnd > max(z, interval.x))
@@ -533,14 +483,12 @@ VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
 #if VDB_NEAR_RAY_LOD && MARCH_COUNTERS
                 o.lodMask |= 1u;
 #endif
-#if !VDB_GROUP_MARCH
                 if (segment.x >= recheckAt)
                 {
                     float recheckDistance;
                     emptyUntil = segment.x + VolumeEmptyRun(i, uv, segment.x, rayZ, recheckDistance);
                     recheckAt = max(emptyUntil, segment.x + recheckDistance);
                 }
-#endif
                 if (segment.y <= emptyUntil)
                 {
                     stats.z += count;
@@ -717,9 +665,5 @@ VolumeAccumulation texturedAccumulationHalf(VolumeVaryings i)
 {
     i.position.xy = floor(i.position.xy) * 2. + 1.5;
     VolumeMarchResult result = ShadeVolume(i, true, true);
-#if VDB_GROUP_MARCH
-    if (result.totalTau == 0.)
-        discard;
-#endif
     return AccumulationTargets(result);
 }

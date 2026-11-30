@@ -34,7 +34,8 @@ static const char *Names[GpuProfiler::Count] = {"frame",
                                                 "vfx_apply",
                                                 "taa",
                                                 "display",
-                                                "smoke_trail_index"};
+                                                "smoke_trail_index",
+                                                "first_slab_draw"};
 
 const char *GpuProfiler::StageName(unsigned stage)
 {

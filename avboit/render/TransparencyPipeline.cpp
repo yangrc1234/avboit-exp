@@ -82,10 +82,10 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     oitInputs.marchHeatmap = inputs.marchHeatmap;
     oitInputs.vdbMarchCompute = inputs.vdbMarchCompute;
     oitInputs.vdbProxyVertex = inputs.vdbProxyVertex;
-    oitInputs.vdbGroupVertex = inputs.vdbGroupVertex;
+    oitInputs.vdbBrickVertex = inputs.vdbBrickVertex;
     oitInputs.brickClassify = inputs.brickClassify;
     oitInputs.brickLowPixel = inputs.brickLowPixel;
-    oitInputs.brickCube = inputs.brickCube;
+    oitInputs.slabVertex = inputs.slabVertex;
     oitInputs.vdbCornerCache = inputs.vdbCornerCache;
     oitInputs.cornerGrid = inputs.cornerGrid;
     oitInputs.vdbProxyCells = inputs.vdbProxyCells;
@@ -215,9 +215,9 @@ void TransparencyPipeline::Record(nvrhi::ICommandList *commands, const Transpare
          [&] { m_volume.RecordIntegration(commands, frame.denseExtinction, frame.lutMinFilter); });
     pass(Stage::ZeroDepth, "Zero-T indirect depth draw / VS neighborhood rejection",
          [&] { m_zero.RecordDepth(commands, frame.zeroDepth); });
-    m_resolve.RecordAccumulation(commands, frame.geometryDraws,
+    m_resolve.RecordAccumulation(commands, frame.geometryDraws, frame.activeBrickCount,
                                  {route(Stage::AccumulationClear), route(Stage::VolumeAccumulation),
-                                  route(Stage::VolumeUpsample), route(Stage::Accumulation), route(Stage::BrickClassify)});
+                                  route(Stage::VolumeUpsample), route(Stage::Accumulation), route(Stage::BrickClassify), route(Stage::SlabDraw)});
     pass(Stage::Resolve, "Refracted B prime / transparency tiles",
          [&] { m_resolve.RecordResolve(commands, frame.poisonResolve); });
     m_gaussian.RecordBlur(commands, frame.lastBlurMip, frame.poisonResolve, route(Stage::BlurBase), route(Stage::Blur));

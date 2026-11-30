@@ -21,9 +21,8 @@ struct TransparencyInputs
     unsigned depthBudget = 128;
     bool fixedDepth = false, hardwareDepth = false;
     bool marchHeatmap = false;
-    nvrhi::ShaderHandle vdbMarchCompute, vdbProxyVertex, vdbGroupVertex;
-    nvrhi::ShaderHandle vdbCornerCache, brickClassify, brickLowPixel;
-    bool brickCube = false;
+    nvrhi::ShaderHandle vdbMarchCompute, vdbProxyVertex, vdbBrickVertex;
+    nvrhi::ShaderHandle vdbCornerCache, brickClassify, brickLowPixel, slabVertex;
     std::array<unsigned, 3> cornerGrid{};
     unsigned vdbProxyCells = 0;
     unsigned brickQuadFirstIndex = ~0u;
@@ -46,6 +45,7 @@ struct TransparencyInputs
 };
 struct TransparencyFrame
 {
+    unsigned activeBrickCount = ~0u;
     bool denseExtinction = false, poisonExtinction = false;
     bool poisonResolve = false;
     bool lutMinFilter = true;
@@ -76,6 +76,7 @@ class TransparencyPipeline
         VolumeAccumulation,
         VolumeUpsample,
         BrickClassify,
+        SlabDraw,
         Accumulation,
         Resolve,
         BlurBase,

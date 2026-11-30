@@ -48,6 +48,8 @@ def main():
     p.add_argument('source', type=Path)
     p.add_argument('output', type=Path)
     p.add_argument('--size', type=int, required=True)
+    p.add_argument('--precision', choices=('half', '4bit'), default='half',
+                   help='Storage precision after filtering the FP16 source')
     args = p.parse_args()
     if args.size < 1 or (args.output.exists() and any(args.output.iterdir())):
         p.error('Use a positive size and empty output directory')
@@ -60,14 +62,14 @@ def main():
             if args.size > density.shape[0]:
                 p.error('Target size must not exceed source size')
             reduce(density, args.size).tofile(raw)
-            pack(raw, args.output/f'{frame}.bin', args.size, precision='half')
+            pack(raw, args.output/f'{frame}.bin', args.size, precision=args.precision)
             print(f'Frame {frame}/{count}', flush=True)
     for name in ('sequence.txt','SOURCE.txt','LICENSE.txt'):
         if (args.source/name).exists():
             shutil.copyfile(args.source/name, args.output/name)
     (args.output/'RESAMPLING.txt').write_text(
         f'Area average from {args.source.resolve()} to {args.size}^3. '
-        'Unchanged world bounds, density scale and frame timing. FP16.\n')
+        f'Unchanged world bounds, density scale and frame timing. Storage: {args.precision}.\n')
 
 
 if __name__ == '__main__':

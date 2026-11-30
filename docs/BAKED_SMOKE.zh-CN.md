@@ -5,9 +5,31 @@
 
 ## 运行原型
 
-JangaFX Q4 烟雾的低配平滑光照在 **VDB pixel march → Classified / rectangle → Brick LOD → Low / smooth lighting**，命令行参数为 `--vdb-brick-lod low`。
-该档沿用 Performance 的 T=0.70 分界。每个 actor 绘制前，CS 为非空 brick 的共享角点计算带阴影的光照。细步长 draw 和 1-step draw 都从同一张 3D 贴图做硬件三线性采样。密度和 T-LUT 仍在原射线位置取样，玻璃后景仍按原规则分开累计。
-128³ 资产使用 33³ 的 RGBA16F 光照缓存，纹素数据约 281 KiB。比一个 brick 更窄的光影变化可能变软或漏采。
+选择 **Scene → JangaFX / animated VDB smoke**，在 **Quality → Volumes → Rendering mode** 切换 Q4 的三种绘制方式。默认半分辨率，步长 5 cm。密度、动画帧和播放状态由烟雾 actor 控制。
+
+| 模式 | 光照与积分 |
+| --- | --- |
+| **Smooth**（默认） | CS 对共享角点计算带阴影的光照。两档 PS 都采同一份光照缓存。T 高于 0.70 时细步进，低透射部分在每个 brick 交段的中点积分一次。 |
+| **Detailed** | T 高于 0.50 时逐步计算光照，低透射部分在交段内取一次抖动光照样本。适合检查细小的阴影变化。 |
+| **View-plane slab**（实验） | 遮挡充分的相邻 brick 合并为视平面网格。**Min occlusion for cheap shading** 默认 0.30；降低它会扩大网格着色的范围。 |
+
+**Sampling budget** 可在同一镜头即时切换。下表的 T 是进入便宜档所允许的最大前侧透射率；slab 需要同组八个 brick 都满足条件才能合并或加粗。所有档继续使用相同的 Q4 密度、XY 网格、TAA 和分辨率设置。
+
+| 采样预设 | 细步长 | Smooth / slab 便宜档 T | Detailed 便宜档 T | slab 双倍层距 T |
+| --- | ---: | ---: | ---: | ---: |
+| Standard | 5 cm | 0.70 | 0.50 | 0.10 |
+| Low | 10 cm | 0.90 | 0.80 | 0.45 |
+| Minimum | 20 cm | 0.98 | 0.95 | 0.85 |
+
+命令行用 `--vdb-budget standard|low|minimum`。选完档仍可手调 Ray step 和 slab 的 Min occlusion。切换采样预设会恢复该档的数值。离线对照可追加 `--vdb-motion-preview`，在当前工作目录的 `motion-preview/` 导出同一段两秒动画和相机运动的 48 帧 RGB 图像。
+
+三者都使用 Q4 三线性密度。Smooth 的 **Advanced lighting → View-space bicubic lighting** 可以在视图 XY 上用四次硬件三线性采样重建光照。128³ 体积的 33³ RGBA16F 角点缓存约 281 KiB。
+
+命令行使用 `--vdb-mode smooth|detailed|slab`。`vertex-low` 是单 draw 对照，VS 完成分档和八角光照，PS 动态选择积分步数，省去两个准备 dispatch。`reference` 用单 brick 逐步光照，`actor` 使用整条射线积分。
+
+分类 CS 在相邻的 2×2×2 个 brick 间投票。八个都通过便宜路径判定时，整个块交给沿 view Z 切分的网格。普通区块的层间距是最长体素边长的四倍。若区块内八个 brick 的前侧透射率均不高于 0.10，层间距翻倍为八个体素宽。两档逐层裁剪到区块的实际起止深度，每层用 2×2 个四边形、9 个共享顶点采密度、T-LUT 和光照缓存。混合区域沿用单 brick 路径，达到遮挡门槛的取中点，其余细步进。两种输出复用原有的两个 indirect draw。
+
+每个网格实例记录实际起止 view Z。PS 逐像素和块边界、opaque depth 求交，用射线在层内的实际长度累积光学厚度，再用 interface depth 拆出玻璃后方的贡献。光照和 T 权重在顶点之间插值，所以小于网格间距的亮暗变化会变软。
 
 `bin/avboit_viewer.exe --sponza --stress 24 --baked-smoke --volume-step 0.1 --volume-extinction 8`
 
@@ -68,7 +90,7 @@ mask 另占 32768 B；保留的旧 smoke DDS 是参考路径资源，不计入�
 
 可见度只调制环境光。太阳和局部灯沿用各自的阴影。当前动画帧使用一张 R8 3D 贴图。缺少侧车文件的序列按可见度 1 渲染。可在 **Quality → Volumes → Baked smoke ambient occlusion** 切换，命令行对照使用 `--no-smoke-ao`。
 
-**Brick LOD**。在 **VDB pixel march** 中选择 Classified 矩形或六面体后，Balanced 和 Performance 共用同一套透射率分档。精确零剔除。其余 brick 只有两档：低档在中心算光照，沿射线取一个中点样本；高档逐步采密度和光照。Balanced 的低档上限为 T = 0.50，Performance 为 0.70。跨近裁面的 brick 使用高档。[分档规则](SMOKE_PERFORMANCE.zh-CN.md#gpu-分类后的矩形与六面体2026-11-27)
+**Detailed** 使用分类矩形， 在精细区逐步采密度、计算光照和阴影。便宜区（T ≤ 0.50）每条射线在 brick 交段中点采密度和 T，在交段内用蓝噪声选一点计算光照。TAA 开启时采样相位逐帧移动，关闭时保持固定。光学厚度和玻璃后方的贡献仍按交段长度积分。T = 0 的 brick 剔除，跨近裁面的 brick 使用高档。
 
 上述格式不是 ZIP/Blosc VDB，也没有依据将它描述成硬件 BC4。第 64 页说明了
 brick 内 trilinear filtering，但没有明确说明使用硬件 sampler 还是 shader 插值。
@@ -218,6 +240,16 @@ Noise 使用 ALL cache 和 resumable bake；该版本的分阶段 bake 曾生成
 128³、34³、14³ 分别对应 2.66 cm、10 cm、24.29 cm。最后一档作为约 25 cm 对照。
 边界 brick 可以不完整，存储时补齐，采样坐标仍使用逻辑分辨率。
 
+低配 Q4 对照使用 64³（5.31 cm）。从 128³ FP16 母版对每个 2×2×2 区域取平均，再做每 brick 的 4-bit 量化。两档的环境光遮蔽均使用 4³，保留 166 帧和原始播放速度。
+
+安装两档 Q4 资产后，在 **Actors → JangaFX animated VDB → VDB animation** 勾选 **Half voxel resolution (64 cubed)** 即可切到 64³，取消勾选切回 128³。切换时保留当前动画帧和材质参数。
+
+```powershell
+.venv/Scripts/python.exe tools/downsample_smoke_sequence.py build/jangafx-smoke/sequence128 build/jangafx-smoke/sequence64-4bit --size 64 --precision 4bit
+.venv/Scripts/python.exe tools/bake_smoke_ao.py build/jangafx-smoke/sequence64-4bit --size 4
+./tools/preview_jangafx_smoke.ps1 -VoxelCm 5 -Frame 80
+```
+
 ```powershell
 .venv/Scripts/python.exe tools/downsample_smoke_sequence.py build/jangafx-smoke/sequence128 build/jangafx-smoke/sequence34 --size 34
 .venv/Scripts/python.exe tools/downsample_smoke_sequence.py build/jangafx-smoke/sequence128 build/jangafx-smoke/sequence14 --size 14
@@ -240,9 +272,9 @@ Noise 使用 ALL cache 和 resumable bake；该版本的分阶段 bake 曾生成
 
 ## 查看 raymarch 步数与 Compute 对照
 
-在 **Quality → Volumes** 开启 **Raymarch step heatmap**，勾选 **Show skipped steps** 可切换到跳空热图（命令行 `--volume-skip-view`）。两种视图下鼠标旁都显示两个计数，上排白色为执行步数，下排青色为跳过步数。计数器通过 `MARCH_COUNTERS` 变体编译，热图直接读取源分辨率计数。执行数扣除跳空区间；early-out 之后未遍历的尾部另行截断，两项都不计入。跳空按省去的积分区间计数。PS 的实验性 T-LUT 区间跳过若开启，也计入跳过数。同一积分步内的密度 taps、光照查询和 DDA 遍历不重复计数。半分辨率时一个计数对应屏幕上的 2×2 像素。命令行选项是 `--volume-step-view`。
+在 **Debug** 开启 **Actor raymarch step heatmap**（诊断时切到 actor 路径），勾选 **Show skipped steps** 可切换到跳空热图（命令行 `--volume-skip-view`）。两种视图下鼠标旁都显示两个计数，上排白色为执行步数，下排青色为跳过步数。计数器通过 `MARCH_COUNTERS` 变体编译，热图直接读取源分辨率计数。执行数扣除跳空区间；early-out 之后未遍历的尾部另行截断，两项都不计入。跳空按省去的积分区间计数。PS 的实验性 T-LUT 区间跳过若开启，也计入跳过数。同一积分步内的密度 taps、光照查询和 DDA 遍历不重复计数。半分辨率时一个计数对应屏幕上的 2×2 像素。命令行选项是 `--volume-step-view`。
 
-JangaFX Q4 三线性场景可开启 **VDB compute wave march**（`--vdb-compute`），需开启 quad-shared T。每组处理 8×4 条射线，整 wave 无交点时提前退出，每个 2×2 quad 广播相同的 T-LUT 查询。默认逐射线计算光照。额外勾选 **Share lighting in dense smoke**（`--vdb-shared-lighting`）后，当参与着色的 lane 全部低于 0.125 透射率，完整 quad 轮换一个 lane 计算直接光照；密度和光学厚度仍逐像素积分。该近似参考 [Smolder 第 69、95 页](https://www.advances.realtimerendering.com/s2026/content/AlexanderMueller_Smolder_Siggraph26.pdf)。
+构建时使用 `-DAVBOIT_VDB_EXPERIMENTS=ON` 可启用 wave、stencil 和 hull 的命令行对照。JangaFX Q4 三线性场景可开启 **VDB compute wave march**（`--vdb-compute`），需开启 quad-shared T。每组处理 8×4 条射线，整 wave 无交点时提前退出，每个 2×2 quad 广播相同的 T-LUT 查询。默认逐射线计算光照。额外启用 **Share lighting in dense smoke**（`--vdb-shared-lighting`）后，当参与着色的 lane 全部低于 0.125 透射率，完整 quad 轮换一个 lane 计算直接光照；密度和光学厚度仍逐像素积分。该近似参考 [Smolder 第 69、95 页](https://www.advances.realtimerendering.com/s2026/content/AlexanderMueller_Smolder_Siggraph26.pdf)。
 
 CS 写入刚清空的四个 accumulation UAV，半分辨率沿用现有 upsample。当前首个可见提交的 Q4 烟雾 actor 可走 CS，其余 actor 继续用 OM 加法合成。参考采样、随机过滤、FP16 资产与性能诊断保留独立入口或编译变体。正式计时请关闭步数视图。
 
@@ -250,41 +282,19 @@ CS 写入刚清空的四个 accumulation UAV，半分辨率沿用现有 upsample
 
 ## VDB proxy stencil
 
-半分辨率像素着色器可在 **Quality → Volumes → VDB pixel march: proxy stencil** 开启轮廓剔除（`--vdb-proxy-stencil`）。每组 2×2×2 个 brick 读取当前动画帧的索引，有密度的组把保守投影矩形写入独立的半分辨率 stencil。每个 actor 随后画一次原有的 march，保留 DDA 处理投影内的空段。两个 draw 共用 accumulation framebuffer，使用不同的 stencil ref 区分相邻 actor。镜头在浓烟内部时覆盖可能接近全屏。
+半分辨率像素着色器可从命令行开启轮廓剔除（`--vdb-proxy-stencil`）。每组 2×2×2 个 brick 读取当前动画帧的索引，有密度的组把保守投影矩形写入独立的半分辨率 stencil。每个 actor 随后画一次原有的 march，保留 DDA 处理投影内的空段。两个 draw 共用 accumulation framebuffer，使用不同的 stencil ref 区分相邻 actor。镜头在浓烟内部时覆盖可能接近全屏。
 
-同一面板的 **VDB pixel march: 14-DOP ray bounds**（`--vdb-ray-hull`）可以与 stencil 独立切换，默认关闭，适用于半分辨率 Q4 三线性、quad-shared T 的生产 PS。加载动画时从每帧已有的 brick 表生成七对平面，随当前帧上传到已有的采样常量中。PS 用交区间跳过开头和末尾的空段，保留 AABB 的步长起点、T-LUT 锚点和界面切分。烟团之间的空隙继续由 brick 遍历处理。
+14-DOP ray bounds（`--vdb-ray-hull`）可以与 stencil 独立切换，默认关闭，适用于半分辨率 Q4 三线性、quad-shared T 的生产 PS。加载动画时从每帧已有的 brick 表生成七对平面，随当前帧上传到已有的采样常量中。PS 用交区间跳过开头和末尾的空段，保留 AABB 的步长起点、T-LUT 锚点和界面切分。烟团之间的空隙继续由 brick 遍历处理。
 
 JangaFX 帧 80，RTX 3070，2560×1440，半分辨率、2.5 cm 步长、消光 6，开启 StablePowerState 和 stencil。两轮各 150 帧、交换 A/B 顺序后，volume accumulation 中位数在烟外近景约为 3.58 → 3.48 ms，在烟内为 7.02 → 6.84 ms，默认机位为 1.21 → 1.18 ms。
 
-**VDB pixel march → Brick group (2x2x2)**（`--vdb-group-march`）用于对比独立分组积分。半分辨率 Q4 三线性 PS 为每个 actor 提交一次 instanced draw，非空的 2×2×2 brick 组各自投影矩形、与相机射线求交，累加到同一组 OIT MRT。开启它会替代该次绘制的 stencil 和 14-DOP。各组沿用 actor 的采样相位，每个密度 tap 由其基准体素所在的组负责，玻璃界面仍分割前后贡献。局部透射率 early-out 只在组内生效。
-
-RTX 3070、2560×1440、半分辨率、2.5 cm 步长、StablePowerState、R11G11B10、100 帧中位数。表内是半分辨率 accumulation 的总 GPU 时间，actor 列包含 stencil 标记。稀疏对照从第 80 帧保留两团沿深度分开的烟，活跃组由 665 减至 192。
-
-| 场景 | actor + stencil | 独立 brick 组 |
-| --- | ---: | ---: |
-| 烟外近景，消光 6 | 3.58 ms | 4.52 ms |
-| 烟内，消光 6 | 7.02 ms | 9.93 ms |
-| 两团稀疏烟，消光 6 | 1.67 ms | 1.76 ms |
-| 烟外近景，消光 32 | 2.62 ms | 4.07 ms |
-| 同一高消光近景，关闭 early-out | 3.06 ms | 4.08 ms |
-
-关闭 early-out 的玻璃穿烟对照，RGBA16F 累积的最终图最大差 1 个 8-bit 色阶，R11G11B10 为 4 个色阶。分组路径会多次向目标格式舍入。独立组默认关闭。准备好 JangaFX 资产后，可运行 `python avboit/tests/check_vdb_groups.py` 重跑画质回归。
-
 ### 单个物理 brick
 
-在 **VDB pixel march** 下选择 **Single brick / per-step lighting**（`--vdb-brick-march`）或 **Single brick / per-brick lighting**（`--vdb-brick-coarse-light`）。每个 actor 一次 instanced draw。VS 剔除空 brick，并传入当前帧的 Q4 record 地址和解码范围。PS 裁剪当前 4³ brick 和可见深度，直接读取带 apron 的数据。整条射线共享等距采样和 jitter；间距取设置的步长与沿射线最快轴跨过一个体素的距离两者中的较小值。可勾选 **Double brick ray step**（`--vdb-brick-double-step`）把这个间距加倍，最快轴上限随之变为两个体素。默认使用原步长。这个 PS 独立于 actor 的步数预算、自适应步长和 quad T-LUT。Early-out 作用于单个 brick。
+使用 `--vdb-mode reference` 检查逐步积分。每个 actor 提交一次 indexed instanced draw。VS 传入当前帧的 Q4 record 地址和解码范围，PS 将射线裁剪到当前 4³ brick 和可见深度，直接读取带 apron 的数据。细步进共享同一条射线的采样起点和 jitter，步长取面板中的 **Ray step**。
 
-Q4 单 brick 的各个光照模式均可在 ImGui 切换 **Stochastic smoke filtering (experimental)**，或传 `--smoke-stochastic-filter`。像素 shader 用体素坐标的小数部分为三个轴分别选择邻点，每步读取一个 Q4 密度，随机种子包含像素、时间采样相位和射线的全局步号。默认三线性与随机过滤独立编译。Extinction splat 和光源阴影始终按原密度过滤。
+关闭 **Half-resolution local volumes** 或传入 `--volume-full-res`，即可让 brick 模式按内部渲染分辨率光栅化。PS 按实际像素读取场景深度与界面深度，直接写全分辨率 accumulation MRT。GPU 计时在全分辨率时计入 `accumulation_ms`；半分辨率时烟雾绘制和上采样分别计入 `volume_accumulation_ms`、`volume_upsample_ms`。比较两种分辨率时可逐帧相加这三项。
 
-逐步模式按非零密度采样点查询 T-LUT 和光照。逐 brick 模式沿用相同的密度样本，在玻璃前后分别累计光学厚度，在每侧的密度加权平均深度查询一次 T-LUT 和光照。强光影过渡处可能出现沿 brick 边界的条带。
-
-**Single brick / vertex lighting**（`--vdb-brick-vertex-light`）在 VS 对 4³ brick 的八个空间角点求光照。相邻 brick 的公共面使用同一组角点位置。PS 按射线样本的体素坐标三线性插值照明，逐步读取 T-LUT，保留玻璃前后分账。硬阴影会在约一个 brick 的尺度上变软。默认绘制 indexed quad，两个三角形共享首顶点。首顶点计算八个角点的光照，通过普通 `nointerpolation` varyings 传到 PS。可用 `--no-vdb-brick-indices` 对比非索引绘制。各像素在 `ClipBrick` 中裁剪射线和当前砖的交区间。
-
-**Single brick / cached lighting**（`--vdb-brick-cache`）在每个 VDB draw 前用 CS 更新共享角点的 RGBA16F 3D 贴图。JangaFX 第 80 帧有 4,279 个含 apron 的非空 brick，共用 5,618 个角点。CS 在 33³ 格点中检查相邻 brick，只对用到的角点求光照。缓存随 actor 顺序复用，角点光照每帧重算。PS 在采样点对共享角点贴图做硬件三线性过滤。
-
-关闭 **Half-resolution local volumes** 或传入 `--volume-full-res`，即可让三个单 brick 模式按内部渲染分辨率光栅化。PS 按实际像素读取场景深度与界面深度，直接写全分辨率 accumulation MRT。GPU 计时在全分辨率时计入 `accumulation_ms`；半分辨率时烟雾绘制和上采样分别计入 `volume_accumulation_ms`、`volume_upsample_ms`。比较两种分辨率时可逐帧相加这三项。
-
-同上测试条件，RTX 3070 的半分辨率 accumulation 中位数如下。程序默认使用 actor 路线。
+同上测试条件，RTX 3070 的半分辨率 accumulation 中位数如下。该次测试使用 actor 作为基准。
 
 | 场景 | actor + stencil | 单 brick 逐步着色 | 单 brick 合并着色 |
 | --- | ---: | ---: | ---: |
@@ -305,7 +315,7 @@ Q4 单 brick 的各个光照模式均可在 ImGui 切换 **Stochastic smoke filt
 
 ## 近景 VDB 射线 LOD
 
-选择 **JangaFX / animated VDB smoke**，在 **Quality → Volumes** 开启 **VDB compute wave march** 和 **Wave ray LOD: quad / diagonals / pixel**。默认使用独立射线。命令行为 `--vdb-compute --vdb-near-ray-lod`，使用 Q4 三线性和四步 T-LUT。
+选择 **JangaFX / animated VDB smoke**，开启实验构建后可从命令行对照 wave LOD，参数为 `--vdb-compute --vdb-near-ray-lod`，使用 Q4 三线性和四步 T-LUT。
 
 每四个深度步检查一次当前块末端的投影间距。同一 wave 的活跃 quad 统一选档，任一 quad 超出当前档的容差，整个 wave 从这个块起切到下一档。容差按各像素射线到其代表射线的距离计算，单位是 VDB 体素。近端容差为 0.20，每个 2×2 quad 沿中心射线并行求四步。中档容差为 0.55，左上与右下、右上与左下各走一条射线，各自并行求两步。两条对角线的中点重合，因此代表位置从中心朝各自一个端点移半程，相邻 quad 交替选端点。超过中档容差后，每个像素沿自己的射线继续积分。
 

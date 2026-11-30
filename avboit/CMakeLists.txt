@@ -26,6 +26,18 @@ target_sources(avboit_viewer PRIVATE debug/StablePowerState.cpp)
 target_link_libraries(avboit_viewer advapi32)
 add_dependencies(avboit_viewer avboit_shaders)
 
+option(AVBOIT_VDB_EXPERIMENTS "Build wave march, stencil and ray hull comparison shaders" OFF)
+if(AVBOIT_VDB_EXPERIMENTS)
+    add_compile_definitions(AVBOIT_VDB_EXPERIMENTS)
+    donut_compile_shaders_all_platforms(TARGET avboit_vdb_experiments PROJECT_NAME AVBOIT_VDB_EXPERIMENTS
+        CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/vdb_experiments.cfg FOLDER AVBOIT
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/shaders/VdbMarchCompute.hlsl
+        INCLUDES ${CMAKE_SOURCE_DIR}/donut/shaders
+        SHADERMAKE_OPTIONS_DXIL --embedPDB
+        OUTPUT_BASE ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/avboit)
+    add_dependencies(avboit_viewer avboit_vdb_experiments)
+endif()
+
 # Keep the bundled CC0 normal beside the runtime, independent of the working directory.
 add_custom_target(avboit_textures
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures"
@@ -80,7 +92,7 @@ if(BUILD_TESTING)
     if(EXISTS "${CMAKE_SOURCE_DIR}/assets/gltf-sample-assets/Models/Sponza/glTF/Sponza.gltf" AND EXISTS "${CMAKE_SOURCE_DIR}/bin/textures/smoke-volume.dds")
         add_test(NAME native_volume_actor_editor COMMAND avboit_viewer --actor-editor-test --no-taa --sponza --stress 24 --emissive-balls --vfx-mode 3 --volume-half-res --render-width 2560 --render-height 1440)
     endif()
-    add_test(NAME native_imgui_controls COMMAND avboit_viewer --ui-self-test --glass-sphere --no-smoke)
+    add_test(NAME native_imgui_controls COMMAND avboit_viewer --ui-self-test --no-taa --glass-sphere --no-smoke)
     add_test(NAME native_sparse_frost COMMAND avboit_viewer --headless --sparse-blur --emissive-balls --no-smoke)
     add_test(NAME native_crossing_surfaces COMMAND avboit_viewer --headless --stress 4 --time 2)
     add_test(NAME native_perforated_interface COMMAND avboit_viewer --headless --stress 10 --emissive-balls)

@@ -16,6 +16,7 @@ struct Flag
     bool value;
 };
 constexpr Flag Flags[] = {
+    {"--vdb-motion-preview", &ViewerOptions::vdbMotionPreview, true},
     {"--gpu-validation", &ViewerOptions::gpuValidation, true},
     {"--no-taa", &ViewerOptions::taa, false},
     {"--volume-full-res", &ViewerOptions::lowResolutionVolumes, false},
@@ -23,7 +24,6 @@ constexpr Flag Flags[] = {
     {"--lut-ign", &ViewerOptions::lutIgn, true},
     {"--lut-plane", &ViewerOptions::lutPlane, true},
     {"--magazine-neighbours", &ViewerOptions::magazineNeighbours, true},
-    {"--no-smoke-brick-skip", &ViewerOptions::smokeBrickSkip, false},
     {"--baked-smoke", &ViewerOptions::bakedSmoke, true},
     {"--smoke-paused", &ViewerOptions::playSmoke, false},
     {"--grenade-skip", &ViewerOptions::grenadeSkip, true},
@@ -44,15 +44,7 @@ constexpr Flag Flags[] = {
     {"--vdb-near-ray-lod", &ViewerOptions::vdbNearRayLod, true},
     {"--vdb-proxy-stencil", &ViewerOptions::vdbProxyStencil, true},
     {"--vdb-ray-hull", &ViewerOptions::vdbRayHull, true},
-    {"--vdb-group-march", &ViewerOptions::vdbGroupMarch, true},
-    {"--vdb-brick-double-step", &ViewerOptions::coarseBrickSteps, true},
-    {"--vdb-brick-march", &ViewerOptions::vdbBrickMarch, true},
-    {"--vdb-brick-vertex-light", &ViewerOptions::vdbBrickVertexLight, true},
-    {"--vdb-brick-classify", &ViewerOptions::classifyBricks, true},
-    {"--vdb-brick-classify-cube", &ViewerOptions::classifyCubes, true},
-    {"--vdb-brick-cache", &ViewerOptions::vdbBrickCache, true},
-    {"--no-vdb-brick-indices", &ViewerOptions::indexedBrickQuads, false},
-    {"--vdb-brick-coarse-light", &ViewerOptions::vdbBrickCoarseLight, true},
+    {"--vdb-cubic-lighting", &ViewerOptions::cubicBrickLighting, true},
     {"--vdb-compute", &ViewerOptions::vdbCompute, true},
     {"--no-volume-early-out", &ViewerOptions::volumeEarlyOut, false},
     {"--volume-skip-view", &ViewerOptions::showSkippedSteps, true},
@@ -148,6 +140,7 @@ unsigned ReadInteger(const std::string &flag, const std::string &value, unsigned
 ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
 {
     ViewerOptions options;
+    bool customSlabThreshold = false;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
@@ -230,16 +223,35 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
             options.smokeShots = ReadInteger(arg, value(), 0, 15);
         else if (arg == "--smoke-shot-radius")
             options.smokeShotRadius = ReadFloat(arg, value(), .005f, 1.f);
-        else if (arg == "--vdb-brick-lod")
+        else if (arg == "--slab-min-occlusion")
         {
-            const std::string preset = value();
-            if (preset != "balanced" && preset != "performance" && preset != "low")
-                throw std::invalid_argument("--vdb-brick-lod expects balanced, performance or low");
-            options.brickLod = preset == "low" ? BrickLod::Low : preset == "performance" ? BrickLod::Performance : BrickLod::Balanced;
-            options.classifyBricks = true;
+            options.slabMinOcclusion = ReadFloat(arg, value(), 0.f, 1.f);
+            customSlabThreshold = true;
+        }
+        else if (arg == "--vdb-budget")
+        {
+            const std::string budget = value();
+            if (budget == "standard") options.vdbBudget = VdbBudget::Standard;
+            else if (budget == "low") options.vdbBudget = VdbBudget::Low;
+            else if (budget == "minimum") options.vdbBudget = VdbBudget::Minimum;
+            else throw std::invalid_argument("Unknown --vdb-budget: " + budget);
+        }
+        else if (arg == "--vdb-mode")
+        {
+            const std::string mode = value();
+            if (mode == "smooth") options.vdbMode = VdbMode::Smooth;
+            else if (mode == "detailed") options.vdbMode = VdbMode::Detailed;
+            else if (mode == "slab") options.vdbMode = VdbMode::Slab;
+            else if (mode == "vertex-low") options.vdbMode = VdbMode::VertexLow;
+            else if (mode == "reference") options.vdbMode = VdbMode::Reference;
+            else if (mode == "actor") options.vdbMode = VdbMode::Actor;
+            else throw std::invalid_argument("Unknown --vdb-mode: " + mode);
         }
         else if (arg == "--volume-step")
+        {
             options.volumeStepSize = ReadFloat(arg, value(), .005f, 2.f);
+            options.volumeStepSpecified = true;
+        }
         else if (arg == "--volume-low-t")
             options.volumeLowT = ReadFloat(arg, value(), .001f, .5f);
         else if (arg == "--volume-step-scale")
@@ -319,7 +331,9 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
     options.emissiveBalls |= options.emissiveFront;
     if (options.volumeScale != 2 && options.volumeScale != 8)
         throw std::invalid_argument("--volume-scale: expected 2 or 8");
-    options.headless |= options.uiCapture || options.benchmarkFrames > 0;
+    options.headless |= options.uiCapture || options.benchmarkFrames > 0 || options.vdbMotionPreview;
+    if (!customSlabThreshold && options.vdbBudget != VdbBudget::Standard)
+        options.slabMinOcclusion = 1.f - SamplingFor(options.vdbBudget).smoothMaxT;
     options.vfx |= options.behind;
     if (options.legacyScene && options.donutScene)
         throw std::invalid_argument("--legacy-scene and --donut-scene select different scene backends");
@@ -329,6 +343,11 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
         options.hardwareDepth = true;
     options.renderWidth = AlignRenderDimension(options.renderWidth);
     options.renderHeight = AlignRenderDimension(options.renderHeight);
+#ifndef AVBOIT_VDB_EXPERIMENTS
+    if (options.vdbCompute || options.vdbNearRayLod || options.vdbQuarterReference || options.vdbSharedLighting ||
+        options.vdbRayHull || options.vdbProxyStencil)
+        throw std::invalid_argument("Configure with -DAVBOIT_VDB_EXPERIMENTS=ON to use wave, hull or stencil experiments");
+#endif
     return options;
 }
 
@@ -381,22 +400,17 @@ Scene and materials:
   --smoke-frame N     Initial zero-based frame, clamped to sequence (default 15)
   --smoke-sequence PATH  Load a local sequence directory instead of the bundled probe
   --smoke-paused      Start paused; use Actors > VDB animation > Play / Restart
-  --no-smoke-brick-skip Disable brick traversal for comparison
   --no-smoke-ao             Disable baked volume ambient occlusion
   --no-smoke-mask     Disable gameplay coverage for baked smoke
   --smoke-door-closed Close the VDB example coverage doorway
   --vdb-proxy-stencil    Mask half-resolution VDB pixel marching with occupied brick groups
   --vdb-ray-hull         Clip half-resolution Q4 trilinear pixel marching against the frame's 14-DOP
-  --vdb-group-march      Integrate occupied 2x2x2 brick groups independently (half-resolution Q4 PS)
-  --vdb-brick-march      Draw individual 4x4x4 Q4 bricks with a dedicated fixed-step PS at the selected volume resolution
-  --vdb-brick-lod balanced|performance|low  Use classified bricks with the selected quality preset (default: balanced)
-  --vdb-brick-vertex-light  Shade shared brick corners and interpolate lighting along the ray
-  --vdb-brick-double-step   Double the single-brick ray step and its one-voxel cap
-  --vdb-brick-classify      Classify bricks into per-step and center-lit rectangle draws
-  --vdb-brick-classify-cube  Use indexed, backface-culled cubes for both classified draws
-  --vdb-brick-cache        Precompute shared brick-corner lighting per volume draw
-  --no-vdb-brick-indices     Draw six independent vertices per brick for GPU comparisons
-  --vdb-brick-coarse-light  Draw Q4 bricks and shade each side of the glass once per intersected brick
+  --vdb-budget standard|low|minimum   Q4 sampling presets (step and visibility thresholds)
+  --vdb-motion-preview     Write 48 RGB frames in motion-preview/ for the animated Q4 review
+  --vdb-mode smooth|detailed|slab    Q4 rendering mode (default: smooth)
+             vertex-low|reference|actor    Developer reference paths
+  --vdb-cubic-lighting      View-space bicubic filtering for Smooth
+  --slab-min-occlusion 0..1   Minimum 1-max(T) for cheap slab shading (default: 0.30)
   --vdb-compute        Q4 trilinear compute raymarch (quad T mode)
   --vdb-quarter-ray-reference  Benchmark one independent ray per 2x2 accumulation texels (compute)
   --vdb-near-ray-lod     Switch wave-wide from quad to diagonal-pair to pixel rays as depth increases (compute)
@@ -412,7 +426,7 @@ Scene and materials:
   --volume-eight-t     Experimental eight uniform T anchors (implies quad sharing)
   --volume-lut-skip    Experimental exact-T empty interval skipping
   --volume-march-stats       Diagnostic numerator = intervals, shading evaluations, skipped intervals
-  --volume-step N           World-space accumulation step (default .5)
+  --volume-step N           World-space accumulation step in meters (Q4 default .05, other volumes .5)
   --volume-low-t N          Grow steps below this max-RGB T (default .1)
   --volume-step-scale N     Maximum low-T step multiplier, 1..8 (default 1)
   --volume-max-steps N      Per-ray step budget, 16..512 (default 256)

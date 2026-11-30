@@ -13,9 +13,8 @@ struct OitResolveInputs
 {
     unsigned width = 0, height = 0;
     bool marchHeatmap = false;
-    nvrhi::ShaderHandle vdbMarchCompute, vdbProxyVertex, vdbGroupVertex;
-    nvrhi::ShaderHandle vdbCornerCache, brickClassify, brickLowPixel;
-    bool brickCube = false;
+    nvrhi::ShaderHandle vdbMarchCompute, vdbProxyVertex, vdbBrickVertex;
+    nvrhi::ShaderHandle vdbCornerCache, brickClassify, brickLowPixel, slabVertex;
     std::array<unsigned, 3> cornerGrid{};
     unsigned vdbProxyCells = 0;
     unsigned brickQuadFirstIndex = ~0u;
@@ -37,7 +36,7 @@ struct OitResolveInputs
 
 struct AccumulationTiming
 {
-    GpuTimingRoute clear, lowResolution, upsample, fullResolution, classify;
+    GpuTimingRoute clear, lowResolution, upsample, fullResolution, classify, slab;
 };
 
 // Four-RT accumulation followed by a refracted background cache on transparency tiles.
@@ -46,7 +45,7 @@ class OitResolve
 {
   public:
     void Create(nvrhi::IDevice *device, const OitResolveInputs &inputs);
-    void RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws,
+    void RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws, unsigned activeBrickCount,
                             const AccumulationTiming &timing = {}) const;
     void RecordResolve(nvrhi::ICommandList *commands, bool poison = false) const;
     nvrhi::ITexture *MarchCounters() const { return m_lowTargets[0] ? m_lowTargets[0].Get() : m_numerator.Get(); }
@@ -55,6 +54,8 @@ class OitResolve
     nvrhi::ITexture *TotalTau() const { return m_totalTau; }
     nvrhi::ITexture *BackNumerator() const { return m_backNumerator; }
     nvrhi::ITexture *Background() const { return m_background; }
+    nvrhi::IBuffer *SlabInstances() const { return m_slabMesh ? m_brickList.Get() : nullptr; }
+    nvrhi::IBuffer *BrickDrawArgs() const { return m_brickArgs; }
 
   private:
     struct Pass
@@ -82,10 +83,10 @@ class OitResolve
     nvrhi::ComputePipelineHandle m_classifyPipeline;
     nvrhi::BindingSetHandle m_classifyBindings;
     nvrhi::GraphicsPipelineHandle m_brickLowPipeline;
-    bool m_brickCube = false;
-    unsigned m_proxyCells = 0;
+    unsigned m_proxyCells = 0, m_classifyGroups = 0;
+    bool m_slabMesh = false;
     unsigned m_brickQuadFirstIndex = ~0u;
-    bool m_groupMarch = false;
+    bool m_brickMarch = false;
     nvrhi::ComputePipelineHandle m_marchPipeline;
     nvrhi::BindingLayoutHandle m_marchLayout;
     nvrhi::BindingSetHandle m_marchBindings;

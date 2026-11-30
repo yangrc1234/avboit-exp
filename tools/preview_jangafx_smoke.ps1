@@ -4,11 +4,11 @@ param(
     [ValidateSet('half', '4bit')][string]$Precision,
     [switch]$ReferenceSampling,
     [switch]$SingleFrame, # Compatibility with earlier preview commands.
-    [ValidateSet(0, 10, 25)][int]$VoxelCm = 0,
+    [ValidateSet(0, 5, 10, 25)][int]$VoxelCm = 0,
     [ValidateRange(0, 165)][int]$Frame = 0
 )
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$grid = switch ($VoxelCm) { 10 { 34 }; 25 { 14 }; default { 128 } }
+$grid = switch ($VoxelCm) { 5 { 64 }; 10 { 34 }; 25 { 14 }; default { 128 } }
 if (!$PSBoundParameters.ContainsKey('Precision')) {
     $Precision = if (Test-Path -LiteralPath (Join-Path $projectRoot "build/jangafx-smoke/sequence$grid-4bit/sequence.txt")) { '4bit' } else { 'half' }
 }

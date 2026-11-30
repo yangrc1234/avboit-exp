@@ -1,8 +1,107 @@
 # JangaFX 近距离性能审计（2026-11-06）
 
+当前面板以 **Smooth**、**Detailed** 和 **View-plane slab** 命名。下表中的 CS Low 对应 Smooth，CS Balanced 对应 Detailed。各次实验的名字和计时按当时版本保留。当前可用命令见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md)。
+
+## 低配烟雾的体素分辨率（2026-11-29）
+
+RTX 3070，StablePowerState，View-plane slab + Low，半分辨率体积，TAA，10 cm 步长，消光 6/m。Sponza 中固定 JangaFX 第 80 帧，两档都用 Q4 和 3.4 m 的世界包围盒。表内是两轮各 160 帧的 GPU 中位数范围，按帧相加体积 accumulation 和 upsample，单位 ms。共享 AVBOIT 及阴影单独计时。
+
+| 镜头 | 128³ | 64³ |
+|---|---:|---:|
+| 1440p 烟外近景 | 0.92–1.15 | 0.78 |
+| 1440p 烟内 | 2.00 | 1.25–1.48 |
+| 1440p 玻璃穿烟 | 0.96 | 0.80 |
+| 720p 烟外近景 | 0.30 | 0.24 |
+
+1440p 烟内的独立 brick 实例从 465 降到 156，slab 切片从 235 降到 26。Upsample 两档都约 0.27 ms。166 帧 Q4 数据连同环境光遮蔽从 55.77 MiB 降到 8.93 MiB。64³ 的薄烟外沿变宽，细小的卷曲和亮暗层次减弱。[资产生成与预览](BAKED_SMOKE.zh-CN.md#密度体素分辨率对比)
+
+同一配置下也测了让组内空 brick 放弃合并投票。1440p 烟内的独立 draw 从 0.833 降到 0.752 ms，slab draw 从 0.599 上升到 0.711 ms，保留原来的全组有效规则。单独对 bilateral upsample 的对齐像素添加直接加载分支，在 1440p 近景从 0.270 升到 0.299 ms，保留原来的统一采样路径。
+
+## 低配采样预设的画质对照
+
+RTX 3070，StablePowerState，JangaFX 第 80 帧，消光 6/m，TAA 和半分辨率体积开启。每格依次为 Standard / Low / Minimum 三档的体积 accumulation 与 upsample 逐帧之和，单位 ms，每组 100 帧取中位数。不同预设同时改变细步长与便宜档的覆盖范围。完整数值见[采样预设](BAKED_SMOKE.zh-CN.md#运行原型)。
+
+| 模式 | 1440p 烟外近景 | 1440p 烟内 | 1440p 玻璃穿烟 | 720p 烟外近景 |
+|---|---:|---:|---:|---:|
+| Smooth | 1.51 / 1.09 / 1.05 | 2.43 / 2.16 / 1.97 | 1.27 / 1.14 / 1.07 | 0.42 / 0.39 / 0.38 |
+| Detailed | 1.57 / 1.20 / 1.30 | 3.93 / 3.08 / 2.70 | 1.59 / 1.23 / 1.06 | 0.47 / 0.36 / 0.32 |
+| View-plane slab | 1.08 / 0.92 / 0.83 | 2.16 / 2.00 / 1.51 | 1.11 / 0.96 / 0.87 | 0.34 / 0.30 / 0.29 |
+
+烟外亮边最容易看出 20 cm 步长留下的颗粒。Slab Minimum 另测只将 Ray step 改回 5 cm：1440p 近景 0.94 ms、烟内 1.84 ms、玻璃穿烟 0.97 ms，720p 近景 0.30 ms。1440p 烟外有效区域相对 Slab Standard 的 8-bit RGB 通道误差 P99 从 16 降到 12。相机运动和烟雾播放时仍能看出粗分档的差异。以上是 3070 的结果。
+
+可用 `--vdb-motion-preview` 在各档中复现等时长的运动轨迹。测试从近景相机 10、动画帧 80 开始，相机前后及横向移动，渲染连续 120 帧，按 24 fps 导出 48 帧。
+
+## View-plane slab 的 Z 向 LOD（2026-11-29）
+
+RTX 3070，StablePowerState，2560×1440，半分辨率、TAA、步长 5 cm。Sponza + JangaFX 第 80 帧，消光 6/m。每个数为 120 帧中位数。固定层距与 T ≤ 0.10 交换顺序各测两轮，T ≤ 0.30 单测一轮。时间仅含第一个烟雾 actor 的 slab draw，可在 CSV 的 `first_slab_draw_ms` 查看。
+
+| 场景 | 合并区块数 | 加粗区块数（0.10 / 0.30） | 切片数（原 / 0.10 / 0.30） | Slab draw，ms（原 / 0.10 / 0.30） |
+|---|---:|---:|---:|---:|
+| 烟外近景 | 159 | 3 / 46 | 477 / 474 / 431 | 0.176–0.177 / 0.175 / 0.166 |
+| 烟内 | 84 | 1 / 26 | 252 / 251 / 226 | 0.513–0.514 / 0.513–0.514 / 0.481 |
+| 玻璃穿烟 | 164 | 3 / 50 | 492 / 489 / 442 | 0.198 / 0.198 / 0.186 |
+
+默认阈值 0.10。逐区块核对了三种配置的深度范围，每个区块的首末端一致，相邻切片首尾相接。固定帧与原层距相比，0.10 的 8-bit RGB 通道差异 P99 在三个镜头均为 1；0.30 分别为 2、1、1。统计域与前次画质对照一致，玻璃穿烟只统计界面覆盖内的有效区域。此组测量使用固定相机。
+
+## 当前默认步长的近景对照（2026-11-29）
+
+RTX 3070，StablePowerState，Sponza + JangaFX 帧 80，相机 10，消光 6/m。内部 2560×1440、半分辨率体积、TAA、5 cm 默认步长。两轮按相反顺序各跑 100 帧，表中是两次 GPU 中位数的范围。合计列先逐帧相加再取中位数。共享 AVBOIT 和阴影 pass 单独计时。
+
+| Rendering mode | 体积 accumulation | 体积 accumulation + upsample |
+| --- | ---: | ---: |
+| Smooth | 0.965–0.968 ms | 1.235–1.357 ms |
+| Detailed | 1.524–1.576 ms | 1.796–1.846 ms |
+| View-plane slab | 0.802–0.803 ms | 1.072–1.073 ms |
+
+## 直接绘制 brick 与 CS 分档（2026-11-29）
+
+RTX 3070，StablePowerState，2560×1440，半分辨率烟雾，TAA，2.5 cm 步长，Q4 三线性。Sponza + JangaFX 固定第 80 帧，消光 6/m，光照缓存采用物体空间三线性。每项取 100 帧 GPU 中位数。表内是 volume accumulation（含该路径的准备 dispatch 和 draw），不含 upsample、共享 AVBOIT LUT 及阴影图生成。近景的分档方案用相反顺序复测，区间是两轮中位数。
+
+| 绘制方式 | 相机 0 | 相机 10，近景 | 相机 11，烟内 |
+|---|---:|---:|---:|
+| Balanced，CS 分类 | 0.595 ms | 1.784–1.788 ms | 4.246 ms |
+| Balanced，直接 draw、VS 分档 | 0.636 ms | 2.218–2.223 ms | 5.081 ms |
+| Low，CS 分类 + CS 角点缓存 | 0.388 ms | 1.184–1.189 ms | 2.827 ms |
+| Low，VS 分档 + CS 角点缓存（之前的对照） | 0.455 ms | 1.302–1.304 ms | 2.790 ms |
+| Low，直接 draw、VS 分档和角点光照 | 0.380 ms | 1.156–1.412 ms | 2.748 ms |
+| 单 brick，固定逐步、VS 角点光照 | 0.507 ms | 1.530 ms | 4.419 ms |
+| View-plane slab | 0.337 ms | 1.015–1.294 ms | 2.356 ms |
+
+按逐帧 accumulation + upsample 再取中位数，近景直接 draw 的 Low 为 1.684–1.686 ms，CS Low 为 1.454–1.595 ms。两轮中多个 pass 的计时有波动，两列中位数不宜直接相加。三个固定镜头下，新路径与对应 CS 分类档的最终 8-bit RGB 通道差 P99 都为 1，最大绝对差为 6。测试覆盖固定相机和资产帧。
+
+## 修改分档光照前的 JangaFX 近景对比（2026-11-29）
+
+下表记录旧版本。后续近景对照中，Balanced 的整块中心光照出现亮度断层，已改成在每条射线交段内错开位置采一次光照。旧 Performance 在逐步光照与低分辨率缓存之间切换时可见砖块接缝，已移除。当前预设见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md#运行原型)。本页后面的 Performance 计时以及当时 CS/VS 分类的比较都是历史数据。
+
+在 **VDB pixel march** 中选 **Classified / rectangle**，然后用 **Brick LOD** 比较着色策略。默认分类由 CS 执行。每个非空 brick 用前侧深度处的 T-LUT 估算可见度，精细、便宜两档各提交一次 indirect draw。跨近裁面的 brick 保留精细采样。矩形和六面体是两种光栅代理，可以使用同一套分档规则。
+
+| Brick LOD | 精细区 | 便宜区 | 角点光照缓存 |
+|---|---|---|---|
+| Balanced | 逐步密度、逐步光照 | T ≤ 0.50，交段中点密度、整块共用中心光照 | 无 |
+| Performance | 逐步密度、逐步光照 | T ≤ 0.70，交段中点密度、插值光照 | 便宜区使用 |
+| Low / smooth lighting | 逐步密度、插值光照 | T ≤ 0.70，交段中点密度、插值光照 | 两档都使用 |
+| View-plane slab mesh | 未合并的区域逐 brick 绘制 | 默认 T ≤ 0.70，同组八个 brick 都符合条件时生成视平面网格，否则合格 brick 单独取中点 | 使用 |
+
+**Single brick / per-step lighting** 提供逐步密度和逐步光照的对照。**VDB compute wave march** 将整条射线放到 CS 里积分，是独立路径。**View-space bicubic lighting** 仅影响光照缓存的生成坐标和重建方式，密度仍可保持 Q4 三线性。
+
+RTX 3070、StablePowerState、2560×1440、半分辨率烟雾、TAA，Sponza 相机 10、JangaFX 第 80 帧暂停、消光 6/m。每轮 100 帧。下表为逐帧 accumulation 加 upsample 后的中位数，区间表示两轮各自的中位数。计时范围不含 extinction、integration、灯光阴影图及 TAA。
+
+| 设置 | 实际步长 | Accumulation + upsample |
+|---|---:|---:|
+| Single brick / per-step | 2.5 cm | 3.330 ms |
+| Classified / Balanced | 2.5 cm | 2.369 ms |
+| Classified / Performance | 2.5 cm | 2.156–2.164 ms |
+| Classified / Low | 2.5 cm | 1.449–1.719 ms |
+| Classified / Low，视空间双三次光照 | 2.5 cm | 1.780 ms |
+| Classified / Slab，默认阈值 | 2.5 cm | 1.286 ms（两轮） |
+| Classified / Low | 3.5 cm | 1.569 ms |
+| Classified / Low | 5 cm | 1.223–1.463 ms |
+
+这次计时有跨 pass 波动，同一场景的 opaque pass 也在约 1.83 和 2.12 ms 之间变化。5 cm Low 两轮的两段合计 P95 为 1.509、1.527 ms。单独开启 StablePowerState 仍不能保证每个样本排除其他 GPU 工作。此前较稳定的同机近景记录中，2.5 cm Low 和 Performance 的两段合计中位数分别为 1.439、1.835 ms。比较单个开关时应使用同轮对照。
+
 ## 早期单 brick 混合光照实验（2026-11-26）
 
-RTX 3070，StablePowerState 开启，2560×1440，半分辨率烟雾，Sponza 相机 10，JangaFX Q4 第 80 帧暂停，extinction 6/m。开启烘焙 AO，三线性密度过滤，步长设置 2.5 cm 并启用 Double brick ray step（实际还受体素间距限制）。每种配置随机交错跑 3 轮，每轮 150 帧。表中为每轮 GPU `volume_accumulation_ms` 中位数再取中位数，三轮间最大跨度 0.0021 ms。
+RTX 3070，StablePowerState 开启，2560×1440，半分辨率烟雾，Sponza 相机 10，JangaFX Q4 第 80 帧暂停，extinction 6/m。开启烘焙 AO，三线性密度过滤，当时版本使用 2.5 cm 基础步长并在体素限幅后乘 2。每种配置随机交错跑 3 轮，每轮 150 帧。表中为每轮 GPU `volume_accumulation_ms` 中位数再取中位数，三轮间最大跨度 0.0021 ms。
 
 | 单 brick 光照策略 | GPU ms |
 |---|---:|
@@ -78,10 +177,23 @@ RTX 3070，StablePowerState，2560×1440，半分辨率矩形，第 80 帧暂停
 把所有原中间档都降为 1-step（分界 0.85）时为 1.046 ms、RMS 2.40。
 开启 TAA 后，同一普通近景的 accumulation 加 upsample 中位数为 1.629 ms（Balanced）和 1.499 ms（Performance），Performance 的 P95 为 1.508 ms。计时范围只包含这两段 GPU 工作。以上为固定镜头结果。
 
+#### 在顶点着色器中分类
+
+本组历史数据使用当时的 Performance 预设比较 CS 和 VS 分类。VS 版本加载动画时为每帧收集非空 brick，每个 actor 只提交一次 indexed instanced draw。矩形四个顶点按同一条规则查询 T-LUT，PS 读取整块一致的分档。当时两种路径的精细档都逐步计算光照，便宜档在射线段中点采缓存。当前 `--vdb-vs-classify` 对应 Low，可与 `--vdb-brick-lod low` 对比。
+
+RTX 3070，StablePowerState，2560×1440，半分辨率体积，TAA，Sponza + JangaFX 固定第 80 帧，Q4 三线性，步长 2.5 cm，消光系数 6/m。每轮取 110 帧的 GPU 中位数。表中为体积 accumulation，包含光照缓存和分类，upsample 单独计时。
+
+| 相机预设 | CS 分类、两次 indirect draw | VS 分类、一次 draw |
+|---|---:|---:|
+| 10，近景，两轮交换顺序 | 1.567–1.571 ms | 1.673–1.674 ms |
+| 0 | 0.543 ms | 0.575 ms |
+
+近景 CS 分类本身为 0.013 ms。近景对应截图的最终 8-bit RGB 通道绝对差均值为 0.078，P99 为 1。
+
 #### 统一预设前的几何与光照阈值对照
 
 RTX 3070，StablePowerState，2560×1440，Sponza + JangaFX 第 80 帧，extinction 6/m，
-Q4 三线性，基准 2.5 cm 并勾选 Double brick ray step。每项取 100 帧 GPU 中位数。
+Q4 三线性，当时版本采用 2.5 cm 基础步长并在体素限幅后乘 2。每项取 100 帧 GPU 中位数。
 表内为 accumulation 整段（ms），包含分类和两次绘制。分类阈值 0.65。
 
 | 镜头 | 原矩形逐步光照 | 分类矩形 | 分类六面体 |
@@ -107,7 +219,7 @@ Q4 三线性，基准 2.5 cm 并勾选 Double brick ray step。每项取 100 帧
 
 RTX 3070，StablePowerState，2560×1440，JangaFX 第 80 帧，半分辨率矩形，光照阈值 0.85。
 下表比较关闭与阈值 0.10，单位为 100 帧 accumulation GPU 中位数（ms），含分类。
-步长设置 2.5 cm；“双步长”沿用前一节的 Double brick ray step。
+步长设置 2.5 cm。“双步长”记录的是历史版本在体素限幅后乘 2 的结果。
 
 | 相机与介质 | 单点关闭 | 单点开启 |
 |---|---:|---:|

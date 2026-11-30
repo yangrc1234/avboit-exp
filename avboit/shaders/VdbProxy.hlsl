@@ -24,9 +24,6 @@ float4 ProjectGroup(uint vertex, uint instance, out VolumeVaryings actor)
         return float4(0, 0, 0, 1);
 
     actor = LoadVolumeActor(ProxyActorVertex);
-#if VDB_GROUP_MARCH
-    actor.groupIndex = brick / 2u;
-#endif
     float3 lo, hi;
     VdbGroupBounds(brick / 2u, lo, hi);
     bool crossesNearPlane;

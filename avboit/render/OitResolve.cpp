@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../shaders/VdbSlabGrid.h"
 #include "ResourceReuse.h"
 #include "OitResolve.h"
 #include "GpuScope.h"
@@ -18,8 +19,16 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
     m_proxyMark = nullptr;
     m_proxyStencil = nullptr;
     m_proxyCells = inputs.vdbProxyCells;
+    m_slabMesh = bool(inputs.slabVertex);
+    m_classifyGroups = (m_proxyCells + 63) / 64;
+    if (m_slabMesh)
+    {
+        const auto &corners = inputs.cornerGrid;
+        unsigned clusters = (corners[0] / 2) * (corners[1] / 2) * (corners[2] / 2);
+        m_classifyGroups = (clusters + 7) / 8;
+    }
     m_brickQuadFirstIndex = inputs.brickQuadFirstIndex;
-    m_groupMarch = bool(inputs.vdbGroupVertex);
+    m_brickMarch = bool(inputs.vdbBrickVertex);
     m_marchPipeline = nullptr;
     m_marchBindings = nullptr;
     m_marchLayout = nullptr;
@@ -77,7 +86,6 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
     m_classifyPipeline = nullptr;
     m_classifyBindings = nullptr;
     m_brickLowPipeline = nullptr;
-    m_brickCube = inputs.brickCube;
     if (inputs.brickClassify)
     {
         using B = nvrhi::BindingSetItem;
@@ -91,11 +99,8 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
             .addItem(B::TypedBuffer_SRV(0, inputs.vertices, nvrhi::Format::UNKNOWN, inputs.vertexRange))
             .addItem(B::TypedBuffer_SRV(1, inputs.warp)).addItem(B::Texture_SRV(2, inputs.lut))
             .addItem(B::TypedBuffer_SRV(15, inputs.camera)).addItem(B::TypedBuffer_SRV(23, inputs.materials))
-            .addItem(B::TypedBuffer_SRV(33, inputs.smokeBricks)).addItem(B::Texture_SRV(38, inputs.smokeVisibility))
-            .addItem(B::ConstantBuffer(3, inputs.smokeSampling)).addItem(B::ConstantBuffer(2, inputs.volumeLights))
-            .addItem(B::Texture_SRV(28, inputs.regularLightDepth)).addItem(B::Texture_SRV(29, inputs.lightMoments))
-            .addItem(B::Texture_SRV(31, inputs.lightOpticalDepth)).addItem(B::Sampler(0, inputs.linear))
-            .addItem(B::Sampler(4, shadowComparison)).addItem(B::PushConstants(4, sizeof(uint32_t)))
+            .addItem(B::TypedBuffer_SRV(33, inputs.smokeBricks)).addItem(B::ConstantBuffer(3, inputs.smokeSampling))
+            .addItem(B::Sampler(0, inputs.linear)).addItem(B::PushConstants(4, sizeof(uint32_t)))
             .addItem(B::TypedBuffer_UAV(0, m_brickArgs)).addItem(B::TypedBuffer_UAV(1, m_brickList));
         nvrhi::BindingLayoutHandle layout;
         if (!nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::Compute, 0, bindings, layout, m_classifyBindings))
@@ -132,6 +137,7 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
             .addItem(B::Texture_SRV(29, inputs.lightMoments))
             .addItem(B::Texture_SRV(31, inputs.lightOpticalDepth))
             .addItem(B::Sampler(0, inputs.linear)).addItem(B::Sampler(4, shadowComparison))
+            .addItem(B::TypedBuffer_SRV(15, inputs.camera))
             .addItem(B::PushConstants(4, sizeof(uint32_t))).addItem(B::Texture_UAV(0, m_cornerLight));
         if (!nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::Compute, 0, desc,
                                                      m_cornerLayout, m_cornerBindings))
@@ -164,7 +170,7 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
         if (additive && inputs.smokeSampling)
             desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(3, inputs.smokeSampling))
                 .addItem(nvrhi::BindingSetItem::Texture_SRV(38, inputs.smokeVisibility));
-        if (additive && (inputs.vdbProxyVertex || inputs.vdbGroupVertex))
+        if (additive && (inputs.vdbProxyVertex || inputs.vdbBrickVertex))
             desc.addItem(nvrhi::BindingSetItem::PushConstants(4, sizeof(uint32_t)));
         if (additive && inputs.volumeLights)
         {
@@ -199,18 +205,22 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
             for (const auto &material : inputs.materialShaders)
             {
                 pipeline.VS = material.accumulationVertex ? material.accumulationVertex : material.vertex;
-                const bool fullBricks = m_groupMarch && material.computeVolume && !inputs.lowResolutionVolumes;
+                const bool fullBricks = m_brickMarch && material.computeVolume && !inputs.lowResolutionVolumes;
                 if (fullBricks)
-                    pipeline.VS = inputs.vdbGroupVertex;
+                    pipeline.VS = inputs.vdbBrickVertex;
                 // The screen proxy has no surface depth. The brick PS clips its ray to scene depth.
-                pipeline.renderState.depthStencilState.depthTestEnable = !fullBricks || m_brickCube;
+                pipeline.renderState.depthStencilState.depthTestEnable = !fullBricks;
                 pipeline.PS = material.accumulationPixel;
                 pipeline.renderState.rasterState.cullMode = fullBricks ? nvrhi::RasterCullMode::None : material.cullMode;
-                if (fullBricks && m_brickCube)
-                    pipeline.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
                 if (fullBricks && inputs.brickLowPixel)
                 {
                     auto lowLight = pipeline;
+                    if (m_slabMesh)
+                    {
+                        lowLight.VS = inputs.slabVertex;
+                        lowLight.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+                        lowLight.renderState.depthStencilState.depthTestEnable = false;
+                    }
                     lowLight.PS = inputs.brickLowPixel;
                     m_brickLowPipeline = device->createGraphicsPipeline(lowLight, pass.framebuffer->getFramebufferInfo());
                 }
@@ -284,8 +294,8 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
                 nvrhi::GraphicsPipelineDesc p;
                 p.VS = material.accumulationVertex ? material.accumulationVertex : material.vertex;
                 p.PS = material.halfResolutionPixel;
-                if (m_groupMarch && material.computeVolume)
-                    p.VS = inputs.vdbGroupVertex;
+                if (m_brickMarch && material.computeVolume)
+                    p.VS = inputs.vdbBrickVertex;
                 if (m_proxyMark && material.computeVolume)
                 {
                     auto &ds = p.renderState.depthStencilState;
@@ -296,18 +306,22 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
                 p.bindingLayouts = {m_accumulation.layout};
                 p.renderState.depthStencilState.depthTestEnable = false;
                 p.renderState.depthStencilState.depthWriteEnable = false;
-                p.renderState.rasterState.cullMode = m_groupMarch && material.computeVolume ?
+                p.renderState.rasterState.cullMode = m_brickMarch && material.computeVolume ?
                     nvrhi::RasterCullMode::None : material.cullMode;
                 for (unsigned j = 0; j < 4; ++j)
                     p.renderState.blendState.targets[j]
                         .setBlendEnable(true)
                         .setSrcBlend(nvrhi::BlendFactor::One)
                         .setDestBlend(nvrhi::BlendFactor::One);
-                if (material.computeVolume && m_brickCube)
-                    p.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
                 if (material.computeVolume && inputs.brickLowPixel)
                 {
                     auto lowLight = p;
+                    if (m_slabMesh)
+                    {
+                        lowLight.VS = inputs.slabVertex;
+                        lowLight.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+                        lowLight.renderState.depthStencilState.depthTestEnable = false;
+                    }
                     lowLight.PS = inputs.brickLowPixel;
                     m_brickLowPipeline = device->createGraphicsPipeline(lowLight, m_lowAccumulation.framebuffer->getFramebufferInfo());
                 }
@@ -371,7 +385,7 @@ void OitResolve::Pass::Record(nvrhi::ICommandList *commands, unsigned vertices, 
     commands->setGraphicsState(state);
     commands->draw(nvrhi::DrawArguments().setVertexCount(vertices).setInstanceCount(instances));
 }
-void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws,
+void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws, unsigned activeBrickCount,
                                     const AccumulationTiming &timing) const
 {
     {
@@ -379,7 +393,7 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
         for (auto texture : {m_numerator, m_denominator, m_totalTau, m_backNumerator})
             commands->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0));
     }
-    bool firstClassify = true;
+    bool firstClassify = true, firstSlab = true;
     auto drawPass = [&](bool low)
     {
         const auto &pass = low ? m_lowAccumulation : m_accumulation;
@@ -482,31 +496,33 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
             if (m_classifyPipeline && m_computeMaterials.at(draw.material))
             {
                 {
-                    AVBOIT_GPU_SCOPE(commands, "VDB classify and light bricks", firstClassify ? timing.classify : GpuTimingRoute{});
+                    AVBOIT_GPU_SCOPE(commands, "VDB classify bricks", firstClassify ? timing.classify : GpuTimingRoute{});
                     firstClassify = false;
-                    const unsigned indices = m_brickCube ? 36u : 6u;
-                    const unsigned start = m_brickQuadFirstIndex + (m_brickCube ? 6u : 0u);
-                    const unsigned args[] = {indices, 0, start, 0, 0, indices, 0, start, 0, 0};
+                    const unsigned start = m_brickQuadFirstIndex;
+                    const unsigned args[] = {6, 0, start, 0, 0, m_slabMesh ? VDB_SLAB_INDEX_COUNT : 6u,
+                                             0, m_slabMesh ? start + 6u : start, 0, 0};
                     commands->writeBuffer(m_brickArgs, args, sizeof(args));
                     nvrhi::ComputeState cs;
                     cs.pipeline = m_classifyPipeline;
                     cs.bindings = {m_classifyBindings};
                     commands->setComputeState(cs);
                     commands->setPushConstants(&draw.firstVertex, sizeof(draw.firstVertex));
-                    commands->dispatch((m_proxyCells + 63) / 64);
+                    commands->dispatch(m_classifyGroups);
                     prepareFullDraw = true;
                 }
                 AVBOIT_GPU_SCOPE(commands, "VDB classified brick draws");
                 state.indirectParams = m_brickArgs;
                 {
-                    AVBOIT_GPU_SCOPE(commands, "VDB classified high draw");
+                    AVBOIT_GPU_SCOPE(commands, m_slabMesh ? "VDB individual bricks" : "VDB classified high draw");
                     state.pipeline = low ? m_lowPipelines.at(draw.material) : m_accumulationPipelines.at(draw.material);
                     bindDraw();
                     commands->setPushConstants(&draw.firstVertex, sizeof(draw.firstVertex));
                     commands->drawIndexedIndirect(0);
                 }
                 {
-                    AVBOIT_GPU_SCOPE(commands, "VDB classified low draw");
+                    AVBOIT_GPU_SCOPE(commands, m_slabMesh ? "VDB view-plane slab meshes" : "VDB classified low draw",
+                                     m_slabMesh && firstSlab ? timing.slab : GpuTimingRoute{});
+                    if (m_slabMesh) firstSlab = false;
                     state.pipeline = m_brickLowPipeline;
                     bindDraw();
                     const unsigned lowActor = draw.firstVertex | 0x80000000u;
@@ -532,16 +548,14 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
             }
             state.pipeline = low ? m_lowPipelines.at(draw.material) : m_accumulationPipelines.at(draw.material);
             bindDraw();
-            if (m_proxyMark || m_groupMarch)
+            if (m_proxyMark || m_brickMarch)
                 commands->setPushConstants(&draw.firstVertex, sizeof(draw.firstVertex));
-            if (m_groupMarch && m_computeMaterials.at(draw.material))
+            if (m_brickMarch && m_computeMaterials.at(draw.material))
             {
                 AVBOIT_GPU_SCOPE(commands, "VDB instanced brick raymarch");
-                auto args = nvrhi::DrawArguments().setVertexCount(6).setInstanceCount(m_proxyCells);
-                if (m_brickQuadFirstIndex != ~0u)
-                    commands->drawIndexed(args.setStartIndexLocation(m_brickQuadFirstIndex));
-                else
-                    commands->draw(args);
+                auto args = nvrhi::DrawArguments().setVertexCount(6).setInstanceCount(
+                    activeBrickCount == ~0u ? m_proxyCells : activeBrickCount);
+                commands->drawIndexed(args.setStartIndexLocation(m_brickQuadFirstIndex));
                 continue;
             }
             commands->drawIndexed(
@@ -572,6 +586,11 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
     {
         AVBOIT_GPU_SCOPE(commands, "Full-resolution accumulation", timing.fullResolution);
         drawPass(false);
+    }
+    if (firstSlab && timing.slab)
+    {
+        timing.slab(true);
+        timing.slab(false);
     }
     if (firstClassify && timing.classify)
     {

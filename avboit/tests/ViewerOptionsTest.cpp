@@ -21,6 +21,13 @@ int main()
     try
     {
         auto defaults = Parse({});
+        Require(defaults.slabMinOcclusion == .30f && Parse({"--slab-min-occlusion", "0.05"}).slabMinOcclusion == .05f);
+        Require(defaults.vdbBudget == avboit::VdbBudget::Standard);
+        const auto low = Parse({"--vdb-budget", "low"});
+        Require(low.vdbBudget == avboit::VdbBudget::Low &&
+                low.slabMinOcclusion == 1.f - avboit::SamplingFor(low.vdbBudget).smoothMaxT);
+        const auto minimum = Parse({"--volume-step", ".08", "--slab-min-occlusion", ".2", "--vdb-budget", "minimum"});
+        Require(minimum.volumeStepSpecified && minimum.volumeStepSize == .08f && minimum.slabMinOcclusion == .2f);
         Require(!defaults.gpuValidation && Parse({"--gpu-validation"}).gpuValidation);
         Require(!defaults.gameplayGrenade && Parse({"--gameplay-grenade"}).gameplayGrenade);
         Require(defaults.grenadeStorage == 0 && !defaults.grenadeSkip);
@@ -164,6 +171,8 @@ int main()
                  {"--occupancy-overlay", "8"},
                  {"--occupancy-slice", "128"},
                  {"--inspect"},
+                 {"--vdb-mode", "unknown"},
+                 {"--vdb-brick-classify-cube"},
                  {"--separable-blur"},
                  {"--fused-blur"},
                  {"--serial-schedule"},
@@ -191,6 +200,12 @@ int main()
             Require(rejected);
         }
         Require(Parse({"--follow-window"}).followWindow);
+        using avboit::VdbMode;
+        Require(defaults.vdbMode == VdbMode::Smooth && !defaults.volumeStepSpecified);
+        Require(Parse({"--vdb-mode", "vertex-low"}).vdbMode == VdbMode::VertexLow);
+        Require(Parse({"--vdb-mode", "slab"}).vdbMode == VdbMode::Slab);
+        Require(Parse({"--vdb-mode", "reference"}).vdbMode == VdbMode::Reference);
+        Require(Parse({"--volume-step", ".5"}).volumeStepSpecified);
         Require(!defaults.zeroTShortcut && Parse({"--zero-t-shortcut"}).zeroTShortcut &&
                 !Parse({"--no-zero-t-shortcut"}).zeroTShortcut);
         Require(defaults.zeroDepth && defaults.mirrorBlur && !Parse({"--no-zero-depth"}).zeroDepth &&

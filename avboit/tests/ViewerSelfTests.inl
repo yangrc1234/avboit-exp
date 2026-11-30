@@ -60,6 +60,32 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
             if (state.frame != paused)
                 throw std::runtime_error("Paused VDB actor advanced");
             state.frame = std::min(80.f, float(smokeFrames.size() - 1));
+            if (choice == JangaFxDemo && SmokeShaderMode() == 4)
+            {
+                const auto original = std::filesystem::path(state.asset);
+                if (std::filesystem::is_regular_file(original.parent_path() / "sequence64-4bit/sequence.txt"))
+                {
+                    chooseTab(0);
+                    const float frame = state.frame;
+                    const int selection = selectedActor;
+                    for (unsigned grid : {64u, 128u})
+                    {
+                        click(uiHalfVoxel);
+                        if (selectedActor != selection || SmokePlayback().frame != frame || SmokePlayback().playing ||
+                            smokeFrames.front()[1] != grid || uploadedSmokeFrame != int(frame))
+                            throw std::runtime_error("Actor voxel switch lost its grid, selection or playback position");
+                    }
+                }
+                chooseTab(2);
+                for (auto mode : {VdbMode::Detailed, VdbMode::Slab, VdbMode::Smooth})
+                {
+                    click(uiVdbMode);
+                    click(uiVdbModeChoices[int(mode)]);
+                    if (vdbMode != mode || volumeStepSize != avboit::SamplingFor(vdbBudget).stepMeters ||
+                        SmokePlayback().playing)
+                        throw std::runtime_error("VDB mode switch lost its selection, ray step or playback state");
+                }
+            }
             chooseTab(0);
             pump();
         }

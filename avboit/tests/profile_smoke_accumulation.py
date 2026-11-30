@@ -35,6 +35,7 @@ def capture(camera, label, audit=0, extra=()):
         "--sponza",
         "--stress",
         "24",
+        "--vdb-mode", "actor",
         "--smoke-sequence",
         str(SEQUENCE),
         "--smoke-frame",
@@ -155,7 +156,6 @@ for camera in (10, 11):
     ):
         capture(camera, label, audit)
     capture(camera, "stochastic", extra=("--smoke-stochastic-filter",))
-    capture(camera, "no-brick-skip", extra=("--no-smoke-brick-skip",))
     capture(camera, "fixed-unlit", 1, ("--volume-step-scale", "1"))
     capture(camera, "fixed-unlit-no-march-t", 65, ("--volume-step-scale", "1"))
     capture(camera, "baseline-repeat")

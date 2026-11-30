@@ -32,6 +32,7 @@
 #include "sample/SmokeCoverage.h"
 #include "sample/SmokeGpuBricks.h"
 #include "sample/VdbRayHull.h"
+#include "shaders/VdbSlabGrid.h"
 #include "sample/TemporalAA.h"
 #include "sample/TransformGizmo.h"
 #include "sample/SceneActor.h"
@@ -67,6 +68,9 @@ class NativeViewer : public app::IRenderPass
     ImVec2 uiCubic, uiSmoke, uiProfile, uiGlassPanes;
     std::array<ImVec2, 4> uiTabs;
     bool showProfilerWindow = false;
+    ImVec2 uiVdbMode;
+    ImVec2 uiHalfVoxel;
+    std::array<ImVec2, 3> uiVdbModeChoices;
     ImVec2 uiMipLow, uiMipHigh, uiBackground, uiDemoCase;
     ImVec2 uiFrostTiling, uiSharedMaterials;
     ImVec2 uiOccupancy;
@@ -116,8 +120,12 @@ class NativeViewer : public app::IRenderPass
     bool magazineNeighbours = false;
     float groupWeightStrength = 4.f, groupDepthRange = 2.f;
     bool hasCameraOffsets = false;
-    avboit::BrickLod brickLod = avboit::BrickLod::Balanced;
-    bool coarseBrickSteps = false;
+    using VdbMode = avboit::VdbMode;
+    avboit::VdbBudget vdbBudget = avboit::VdbBudget::Standard;
+    VdbMode vdbMode = VdbMode::Smooth;
+    float slabMinOcclusion = .30f;
+    bool useDefaultVolumeStep = true;
+    bool cubicBrickLighting = false;
     float volumeStepSize = .5f, volumeLowT = .1f, volumeStepScale = 1.f;
     int volumeMaxSteps = 256;
     std::vector<avboit::StressVolume> localVolumes;
@@ -182,9 +190,6 @@ class NativeViewer : public app::IRenderPass
     float smokeShotRadius = .45f, smokeShotLifetime = 2.f, smokeShotsPerSecond = 5.f, smokeShotTimer = 0.f;
     unsigned smokeShotSequence = 0;
     bool vdbRayHull = false;
-    enum class VdbPartition { Actor, Group, Brick, BrickCoarseLight, BrickVertexLight, BrickCachedLight, ClassifiedRect, ClassifiedCube };
-    bool indexedBrickQuads = true;
-    VdbPartition vdbPartition = VdbPartition::Actor;
     std::vector<std::vector<uint32_t>> smokeFrames;
     std::vector<avboit::VdbRayHull> smokeFrameHulls;
     std::filesystem::path smokeSequencePath;
@@ -195,22 +200,28 @@ class NativeViewer : public app::IRenderPass
     bool smokeAo = true, uploadedSmokeAo = false;
     avboit::VdbPlayback initialSmokePlayback;
     float smokeFps = 24.f;
-    bool smokeBrickSkip = true, smokeDistanceTable = false;
+    bool smokeDistanceTable = false;
     int uploadedSmokeFrame = -1;
-    bool uploadedBrickSkip = false;
+    bool uploadedActiveBrickList = false;
     void UploadSmokeFrame()
     {
         if (smokeFrames.empty())
             return;
         float f = std::clamp(SmokePlayback().frame, 0.f, float(smokeFrames.size() - 1));
         const int frameIndex = int(f);
-        if (frameIndex == uploadedSmokeFrame && smokeBrickSkip == uploadedBrickSkip && smokeAo == uploadedSmokeAo)
-            return;
         const auto &frame = smokeFrames[frameIndex];
-        if (frameIndex != uploadedSmokeFrame)
-            commands->writeBuffer(smokeBricks, frame.data(), frame.size() * sizeof(uint32_t));
-        const uint32_t storageKind = frame[0] + (smokeBrickSkip ? 0u : 1u);
-        commands->writeBuffer(smokeBricks, &storageKind, sizeof(storageKind));
+        const bool needsList = UseVsClassification();
+        const bool upload = frameIndex != uploadedSmokeFrame || (needsList && !uploadedActiveBrickList);
+        if (!upload && smokeAo == uploadedSmokeAo)
+            return;
+        // Q4 CPU frames end with [active IDs, count]. Only the direct draws consume the IDs.
+        size_t payloadWords = frame[0] == 1 ? frame.size() - 1 - frame.back() : frame.size();
+        if (upload)
+        {
+            size_t words = needsList ? payloadWords + frame.back() : payloadWords;
+            commands->writeBuffer(smokeBricks, frame.data(), words * sizeof(uint32_t));
+            uploadedActiveBrickList = needsList;
+        }
         if (frameIndex != uploadedSmokeFrame && visibilitySize)
         {
             const size_t frameBytes = size_t(visibilitySize) * visibilitySize * visibilitySize;
@@ -219,13 +230,12 @@ class NativeViewer : public app::IRenderPass
         }
         uploadedSmokeAo = smokeAo;
         uploadedSmokeFrame = frameIndex;
-        uploadedBrickSkip = smokeBrickSkip;
 
         // Matches VdbSamplingConstants.
         struct SamplingConstants
         {
             uint32_t size[3], payloadOffset;
-            uint32_t grid[3], skipEnabled;
+            uint32_t grid[3], activeListOffset;
             uint32_t footprintSize[3];
             float ambientColumnScale;
             avboit::VdbRayHull rayHull;
@@ -240,7 +250,7 @@ class NativeViewer : public app::IRenderPass
         }
         constants.ambientColumnScale = smokeAo ? maxAmbientColumn : 0.f;
         constants.payloadOffset = frame[5];
-        constants.skipEnabled = smokeBrickSkip;
+        constants.activeListOffset = unsigned(payloadWords);
         constants.rayHull = smokeFrameHulls[frameIndex];
         static_assert(offsetof(SamplingConstants, rayHull) == 48 && sizeof(SamplingConstants) == 112);
         commands->writeBuffer(smokeSampling, &constants, sizeof(constants));
@@ -372,6 +382,7 @@ class NativeViewer : public app::IRenderPass
         const float marchCutoff = volumeEarlyOut && !volumeReferenceSampling && !accumulationAudit
                                       ? opaqueGrayTau
                                       : std::numeric_limits<float>::max();
+        const auto sampling = avboit::SamplingFor(vdbBudget);
         camera = {{{eye[0], eye[1], eye[2], cubic ? (cubicTrilinear ? 2.f : 1.f) : 0.f},
                    {right[0], right[1], right[2], float(frost)},
                    {up[0], up[1], up[2], gameplayGrenade ? smokeFlowTime : time},
@@ -387,9 +398,11 @@ class NativeViewer : public app::IRenderPass
                     (temporalVolumeDithering || taaEnabled) ? float(1 + (volumeSampleFrame++ % 4096)) : 0.f},
                    {volumeStepSize, volumeLowT, volumeStepScale, float(volumeMaxSteps)},
                    {0, 0, 0, lutMinRetain},
-                   {towardBins, awayBins, float(unsigned(volumeLutSkip) | (unsigned(volumeReferenceSampling) << 1)), coarseBrickSteps ? 2.f : 1.f},
+                   {towardBins, awayBins, float(unsigned(volumeLutSkip) | (unsigned(volumeReferenceSampling) << 1)), 0.f},
                    {lutIgn && !lutPlane ? lutJitterStrength : 0.f, 0, float(lutPlane), marchCutoff},
-                   {brickLod == avboit::BrickLod::Balanced ? .50f : .70f, float(brickLod == avboit::BrickLod::Low), 0, 0}}};
+                   {vdbMode == VdbMode::Slab ? 1.f - slabMinOcclusion :
+                        vdbMode == VdbMode::Detailed ? sampling.detailedMaxT : sampling.smoothMaxT, sampling.slabCoarseMaxT,
+                        float(SmoothClassifiedLighting() && cubicBrickLighting), 0}}};
         camera[13][1] = taaEnabled ? std::fmod(std::max(camera[9][3] - 1.f, 0.f), 64.f) : 0.f;
         if (temporalAA)
         {
@@ -458,9 +471,13 @@ class NativeViewer : public app::IRenderPass
         }
         projected[2][2] = float(fullBlur && useFrost ? 1u : 0u);
         projected[2][3] = float(maxBlurMip);
+        UploadSmokeFrame();
         for (unsigned object = 0; object < objectCount; ++object)
         {
-            if (!actors[object].enabled)
+            const auto &actor = actors[object];
+            const auto *support = actor.vdb && uploadedSmokeFrame >= 0 && !smokeFrameHulls.empty()
+                ? &smokeFrameHulls.at(uploadedSmokeFrame) : nullptr;
+            if (!actor.enabled || (support && support->axisLo[0] > support->axisHi[0]))
             {
                 // Empty behind-camera bounds are rejected by occupancy rasterization.
                 projected[3 + object * 2] = {0, 0, -2, 0};
@@ -479,7 +496,7 @@ class NativeViewer : public app::IRenderPass
                    chain.VarianceAt(objectMip) < std::pow(objectSigma * 1.001f, 2.f))
                 ++objectMip;
             // Mark special-surface kinds without expanding their screen bounds.
-            projected[3 + object * 2][3] = float((material.value.ScalarExtinction() ? 0u : 1u) | (hasFrost ? 2u : 0u) |
+            projected[3 + object * 2][3] = float(((support || material.value.ScalarExtinction()) ? 0u : 1u) | (hasFrost ? 2u : 0u) |
                                                  ((!hasFrost && displacement > 0) ? 4u : 0u) | (objectMip << 3));
             projected[4 + object * 2][3] = flatDepth(objectMaterials[object]);
             F3 low = {1e30f, 1e30f, 1e30f}, high = {-1e30f, -1e30f, -1e30f};
@@ -494,6 +511,12 @@ class NativeViewer : public app::IRenderPass
                     F3 d;
                     for (unsigned j = 0; j < 3; ++j)
                         d[j] = ((c & (1u << j)) ? upper[j] : lower[j]) - eye[j];
+                    if (support)
+                    {
+                        d = VdbWorldCorner(object, *support, c);
+                        for (unsigned j = 0; j < 3; ++j)
+                            d[j] -= eye[j];
+                    }
                     for (unsigned axis = 0; axis < 3; ++axis)
                     {
                         float v = 0;
@@ -509,7 +532,6 @@ class NativeViewer : public app::IRenderPass
                 projected[4 + object * 2][j] = high[j];
             }
         }
-        UploadSmokeFrame();
         commands->writeBuffer(cameraBuffer, camera.data(), sizeof(camera));
         commands->writeBuffer(boundsBuffer, projected.data(), projected.size() * 16);
     }
@@ -553,26 +575,40 @@ class NativeViewer : public app::IRenderPass
     }
     bool ClassifiedBricks() const
     {
-        return vdbPartition == VdbPartition::ClassifiedRect || vdbPartition == VdbPartition::ClassifiedCube;
+        return vdbMode == VdbMode::Smooth || vdbMode == VdbMode::Detailed || vdbMode == VdbMode::Slab;
     }
-    bool PhysicalBrickSelected() const
-    {
-        return ClassifiedBricks() || vdbPartition == VdbPartition::Brick || vdbPartition == VdbPartition::BrickCoarseLight ||
-               vdbPartition == VdbPartition::BrickVertexLight || vdbPartition == VdbPartition::BrickCachedLight;
-    }
+    bool SmoothClassifiedLighting() const { return vdbMode == VdbMode::Smooth; }
+    bool CachedBrickLod() const { return SmoothClassifiedLighting() || vdbMode == VdbMode::Slab; }
+    bool PhysicalBrickSelected() const { return vdbMode != VdbMode::Actor; }
     bool SupportsVdbPixelBounds(bool requireQuad = true) const
     {
         return SmokeShaderMode() == 4 && (!requireQuad || lowResolutionVolumes) && !vdbCompute && (!requireQuad || quadVolumeT) &&
                (!stochasticSmokeFilter || !requireQuad) && !volumeReferenceSampling && !volumeLutSkip &&
                !accumulationAudit && !volumeMarchStats && !marchHeatmap;
     }
+    bool UseVsClassification() const
+    {
+        return SupportsVdbPixelBounds(false) && vdbMode == VdbMode::VertexLow;
+    }
+    nvrhi::ShaderHandle VsClassifiedShader(nvrhi::ShaderType type)
+    {
+        std::vector<engine::ShaderMacro> defs = {{"VOLUME_SCALE", std::to_string(volumeScale)},
+            {"SLICE_COUNT", std::to_string(depthBudget)}, {"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"}};
+        bool pixel = type == nvrhi::ShaderType::Pixel;
+        auto shader = shaders->CreateShader("shaders/VdbVsClassified.hlsl", pixel ? "brickPixel" : "brickVertex", &defs, type);
+        if (!shader) throw std::runtime_error("VDB vertex classification shader");
+        return shader;
+    }
     nvrhi::ShaderHandle ClassifiedPixel(bool low)
     {
         std::vector<engine::ShaderMacro> defs = {{"VOLUME_SCALE", std::to_string(volumeScale)},
-            {"SLICE_COUNT", std::to_string(depthBudget)}, {"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"},
-            {"BRICK_CUBE", vdbPartition == VdbPartition::ClassifiedCube ? "1" : "0"},
-            {"CLASSIFIED_LOW", low ? "1" : "0"}, {"SMOKE_STOCHASTIC", stochasticSmokeFilter ? "1" : "0"}};
-        const char *file = brickLod == avboit::BrickLod::Low ? "shaders/VdbSmoothBrick.hlsl" : "shaders/VdbClassifiedBrick.hlsl";
+            {"SLICE_COUNT", std::to_string(depthBudget)}, {"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"}};
+        bool smooth = SmoothClassifiedLighting();
+        const char *file = smooth ? "shaders/VdbSmoothBrick.hlsl" : "shaders/VdbClassifiedBrick.hlsl";
+        if (vdbMode == VdbMode::Slab)
+            file = "shaders/VdbSlabBoundary.hlsl";
+        else
+            defs.push_back({"CLASSIFIED_LOW", low ? "1" : "0"});
         auto shader = shaders->CreateShader(file, "brickPixel", &defs, nvrhi::ShaderType::Pixel);
         if (!shader)
             throw std::runtime_error("Classified VDB brick pixel shader");
@@ -612,27 +648,23 @@ class NativeViewer : public app::IRenderPass
         }
         std::vector<engine::ShaderMacro> defines = {{"VOLUME_SCALE", std::to_string(volumeScale)},
                                                     {"SLICE_COUNT", std::to_string(depthBudget)}};
-        if ((vdbPartition != VdbPartition::Actor || vdbRayHull) && SupportsVdbPixelBounds(!PhysicalBrickSelected()) &&
+        if ((PhysicalBrickSelected() || vdbRayHull) && SupportsVdbPixelBounds(!PhysicalBrickSelected()) &&
             ((lowResolutionVolumes && std::string(entry) == "texturedAccumulationHalf") ||
              (!lowResolutionVolumes && PhysicalBrickSelected() && std::string(entry) == "texturedAccumulation")))
         {
+            if (UseVsClassification()) return VsClassifiedShader(type);
             if (ClassifiedBricks())
                 return ClassifiedPixel(false);
             if (PhysicalBrickSelected())
             {
-                defines.push_back({"SMOKE_STOCHASTIC", stochasticSmokeFilter ? "1" : "0"});
                 defines.push_back({"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"});
-                defines.push_back({"BRICK_LIGHT_MODE", vdbPartition == VdbPartition::BrickCachedLight ? "3" :
-                                                       vdbPartition == VdbPartition::BrickVertexLight ? "2" :
-                                                       vdbPartition == VdbPartition::BrickCoarseLight ? "1" : "0"});
                 auto shader = shaders->CreateShader("shaders/VdbBrick.hlsl", "brickPixel", &defines, type);
                 if (!shader)
                     throw std::runtime_error("Missing VDB brick pixel shader");
                 return shader;
             }
-            const bool vdbGroupMarch = vdbPartition == VdbPartition::Group;
-            defines.push_back({"QUAD_T", eightVolumeT ? "2" : smokeDistanceTable && !vdbGroupMarch ? "3" : "1"});
-            const char *source = vdbGroupMarch ? "shaders/VdbGroupAccumulation.hlsl" : "shaders/VdbHullAccumulation.hlsl";
+            defines.push_back({"QUAD_T", eightVolumeT ? "2" : smokeDistanceTable ? "3" : "1"});
+            const char *source = "shaders/VdbHullAccumulation.hlsl";
             auto shader = shaders->CreateShader(source, entry, &defines, type);
             if (!shader)
                 throw std::runtime_error(source);
@@ -666,6 +698,8 @@ class NativeViewer : public app::IRenderPass
             defines.clear(); // Light-space integration has no camera volume dimensions.
         if (volumeShadow || std::string(entry) == "texturedExtinction")
             defines.push_back({"SMOKE_MODE", std::to_string(SmokeShaderMode())});
+        if (std::string(entry) == "vdbSplatVertex")
+            defines.push_back({"SMOKE_MODE", std::to_string(SmokeShaderMode())});
         const bool countsVolumeSteps = computeMarch || audit || std::string(entry) == "accumulationPixel" ||
                                        (std::string(file) == "shaders/LocalVolumeAccumulation.hlsl" &&
                                         type == nvrhi::ShaderType::Pixel);
@@ -681,17 +715,20 @@ class NativeViewer : public app::IRenderPass
              std::string(file) == "shaders/LocalVolumeAccumulation.hlsl")
                 ? &defines
                 : nullptr;
-        if (std::string(entry) == "brickVertex")
+        if (std::string(file) == "shaders/VdbSlabMesh.hlsl")
         {
-            const bool vertexLighting = vdbPartition == VdbPartition::BrickVertexLight;
-            defines = {{"BRICK_VERTEX_LIGHT", vertexLighting ? "1" : "0"}};
+            if (type == nvrhi::ShaderType::Pixel)
+                defines.clear();
+            defines.push_back({"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"});
             permutations = &defines;
         }
-        if (std::string(file) == "shaders/VdbClassify.hlsl")
+        if (std::string(file) == "shaders/VdbClassify.hlsl" || std::string(file) == "shaders/VdbSlabClassify.hlsl")
             permutations = &defines;
-        if (std::string(file) == "shaders/VdbClassifiedBrick.hlsl")
-            defines = {{"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"},
-                       {"BRICK_CUBE", vdbPartition == VdbPartition::ClassifiedCube ? "1" : "0"}};
+        if (std::string(file) == "shaders/VdbClassifiedBrick.hlsl" || std::string(file) == "shaders/VdbSlabBoundary.hlsl")
+        {
+            defines = {{"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"}};
+            permutations = &defines;
+        }
         auto shader = shaders->CreateShader(file, entry, permutations, type);
         if (!shader)
             throw std::runtime_error(entry);
@@ -905,10 +942,9 @@ class NativeViewer : public app::IRenderPass
         emissiveGain = gain;
     }
     void SetEmissiveFront(bool front) { emissiveFront = front; }
-    void SetSmokeAnimation(float frame, bool skip, const std::string &path, bool play)
+    void SetSmokeAnimation(float frame, const std::string &path, bool play)
     {
         initialSmokePlayback.frame = frame;
-        smokeBrickSkip = skip;
         smokeSequencePath = path;
         initialSmokePlayback.playing = play;
     }
@@ -1000,19 +1036,36 @@ class NativeViewer : public app::IRenderPass
                     data[5] > data.size())
                     throw std::runtime_error("Invalid smoke table");
                 avboit::VdbRayHull hull;
+                auto densityLo = hull.axisLo, densityHi = hull.axisHi;
+                std::vector<uint32_t> activeIds;
                 for (uint64_t j = 0; j < cells; ++j)
                 {
                     uint32_t index = (data[8 + j / 2] >> ((j & 1) * 16)) & 65535;
                     if (uint64_t(data[5]) + uint64_t(index) * (data[0] == 3 ? 64 : 17) > data.size())
                         throw std::runtime_error("Invalid smoke brick index");
                     if (index)
+                    {
+                        if (vdbMode == VdbMode::VertexLow && data[0] == 1)
+                            activeIds.push_back(uint32_t(j));
                         hull.IncludeBrick(j, data.data() + 1);
+                        const bool fp16 = data[0] == 3;
+                        hull.IncludeDensity(j, data.data() + 1, data.data() + data[5] + (index - 1) * (fp16 ? 64 : 17),
+                                            fp16, densityLo, densityHi);
+                    }
                 }
+                hull.axisLo = densityLo;
+                hull.axisHi = densityHi;
                 if (!smokeFrames.empty() && !std::equal(data.begin(), data.begin() + 4, smokeFrames.front().begin()))
                     throw std::runtime_error("Smoke sequence frames must share format and fixed dimensions");
                 if (!smokeFrames.empty() && hasDistances != smokeDistanceTable)
                     throw std::runtime_error("Smoke sequence frames must share distance-table layout");
                 smokeDistanceTable = hasDistances;
+                if (data[0] == 1)
+                {
+                    // Only the CLI vertex path needs a per-frame list. Other Q4 frames end with a zero count.
+                    data.insert(data.end(), activeIds.begin(), activeIds.end());
+                    data.push_back(uint32_t(activeIds.size()));
+                }
                 smokeFrames.push_back(data);
                 smokeFrameHulls.push_back(hull);
             }
@@ -1084,10 +1137,10 @@ class NativeViewer : public app::IRenderPass
         device->executeCommandList(commands);
         device->waitForIdle();
     }
-    void SetVolumeMarch(float step, float threshold, float scale, int budget, bool earlyOut, bool doubleBrickStep)
+    void SetVolumeMarch(bool explicitStep, float step, float threshold, float scale, int budget, bool earlyOut)
     {
+        useDefaultVolumeStep = !explicitStep;
         volumeStepSize = step;
-        coarseBrickSteps = doubleBrickStep;
         volumeEarlyOut = earlyOut;
         volumeLowT = threshold;
         volumeStepScale = scale;
@@ -1160,17 +1213,15 @@ class NativeViewer : public app::IRenderPass
         rebuildRequested = true;
         preserveMaterialsOnRebuild = true;
     }
-    void SetVdbPartition(const avboit::ViewerOptions &options)
+    void SetVdbMode(const avboit::ViewerOptions &options)
     {
-        indexedBrickQuads = options.indexedBrickQuads;
-        brickLod = options.brickLod;
-        vdbPartition = options.classifyCubes ? VdbPartition::ClassifiedCube :
-                       options.classifyBricks ? VdbPartition::ClassifiedRect :
-                       options.vdbBrickCache ? VdbPartition::BrickCachedLight :
-                       options.vdbBrickVertexLight ? VdbPartition::BrickVertexLight :
-                       options.vdbBrickCoarseLight ? VdbPartition::BrickCoarseLight :
-                       options.vdbBrickMarch ? VdbPartition::Brick :
-                       options.vdbGroupMarch ? VdbPartition::Group : VdbPartition::Actor;
+        vdbBudget = options.vdbBudget;
+        vdbMode = options.vdbMode;
+        // Actor-march diagnostics use their own shader variants.
+        if (options.vdbProxyStencil || options.vdbRayHull || options.stochasticSmokeFilter || options.eightVolumeT)
+            vdbMode = VdbMode::Actor;
+        slabMinOcclusion = options.slabMinOcclusion;
+        cubicBrickLighting = options.cubicBrickLighting;
     }
     void SetVolumeViews(bool proxyStencil, bool rayHull, bool compute, bool nearRayLod, bool quarterReference, bool sharedLighting, bool heatmap, bool skipped)
     {
@@ -1345,6 +1396,7 @@ class NativeViewer : public app::IRenderPass
         smokeTrails.Clear();
         autoSmokeShots = false;
         smokeShotSequence = 0;
+        useDefaultVolumeStep = true;
         gameplayGrenade = index == GrenadeDemo;
         smokeFlowTime = 0.f;
         stressPreset = gameplayGrenade || index == JangaFxDemo ? 24 : (index < avboit::StressPresetCount ? index : 0);
@@ -1357,7 +1409,6 @@ class NativeViewer : public app::IRenderPass
         if (index == JangaFxDemo)
         {
             smokeMask = false;
-            volumeStepSize = .025f;
             sceneGlassPanes = false;
         }
         initialVolumeExtinction = gameplayGrenade || index == JangaFxDemo ? 6.f : -1.f;
@@ -1726,111 +1777,57 @@ class NativeViewer : public app::IRenderPass
                         if (changed)
                             rebuildRequested = preserveMaterialsOnRebuild = true;
                     }
-                    else if (bakedSmoke)
-                        ImGui::Checkbox("Brick empty-space skipping", &smokeBrickSkip);
                     if (ImGui::Checkbox("Half-resolution local volumes", &lowResolutionVolumes))
                     {
                         rebuildRequested = true;
                         preserveMaterialsOnRebuild = true;
                     }
-                    ImGui::BeginDisabled(quadVolumeT);
-                    if (ImGui::Checkbox("T-LUT empty interval skip (experimental)", &volumeLutSkip))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    ImGui::EndDisabled();
-                    if (ImGui::Checkbox("Early out below 1% local gray transmission", &volumeEarlyOut) && temporalAA)
-                        temporalAA->Invalidate();
-                    if (ImGui::Checkbox("Raymarch step heatmap", &marchHeatmap))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    if (marchHeatmap)
+                    if (SmokeShaderMode() == 4)
                     {
-                        ImGui::Checkbox("Show skipped steps", &showSkippedSteps);
-                        ImGui::TextWrapped("Hover: executed (white), skipped (cyan). Counts per source ray. "
-                                           "Black: 0, blue: 8, cyan: 16, green: 32, orange: 64, red: 128+.");
-                    }
-                    ImGui::BeginDisabled(!SupportsVdbPixelBounds(false));
-                    int partition = int(vdbPartition);
-                    if (ImGui::Combo("VDB pixel march", &partition,
-                                     "Actor\0Brick group (2x2x2, half resolution)\0Single brick / per-step lighting\0Single brick / per-brick lighting\0Single brick / vertex lighting\0Single brick / cached lighting\0Classified / rectangle\0Classified / six faces\0"))
-                    {
-                        vdbPartition = VdbPartition(partition);
-                        if (vdbPartition == VdbPartition::Group)
+                        static constexpr const char *modeLabels[] = {
+                            "Smooth", "Detailed", "View-plane slab (experimental)",
+                            "Vertex Low (CLI)", "Per-step reference (CLI)", "Actor march (CLI)"};
+                        ImGui::BeginDisabled(!SupportsVdbPixelBounds(false));
+                        const bool modeOpen = ImGui::BeginCombo("Rendering mode", modeLabels[int(vdbMode)]);
+                        uiVdbMode = itemCenter();
+                        if (modeOpen)
                         {
-                            // Group shaders use half-resolution quad rays.
-                            quadVolumeT = true;
-                            lowResolutionVolumes = true;
+                            for (auto mode : {VdbMode::Smooth, VdbMode::Detailed, VdbMode::Slab})
+                            {
+                                if (ImGui::Selectable(modeLabels[int(mode)], mode == vdbMode) && mode != vdbMode)
+                                {
+                                    vdbMode = mode;
+                                    rebuildRequested = preserveMaterialsOnRebuild = true;
+                                }
+                                uiVdbModeChoices[int(mode)] = itemCenter();
+                            }
+                            ImGui::EndCombo();
                         }
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    }
-                    if (PhysicalBrickSelected() && ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Per-brick lighting shades one centroid per side of the glass. Vertex lighting blends eight brick corners.");
-                    ImGui::EndDisabled();
-                    bool groupMarchActive = vdbPartition != VdbPartition::Actor && SupportsVdbPixelBounds(!PhysicalBrickSelected());
-                    ImGui::BeginDisabled(smokeFrames.empty() || !lowResolutionVolumes || vdbCompute || gameplayGrenade || groupMarchActive);
-                    if (ImGui::Checkbox("VDB pixel march: proxy stencil", &vdbProxyStencil))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    ImGui::EndDisabled();
-                    ImGui::BeginDisabled(!SupportsVdbPixelBounds() || groupMarchActive);
-                    if (ImGui::Checkbox("VDB pixel march: 14-DOP ray bounds", &vdbRayHull))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    ImGui::EndDisabled();
-                    ImGui::BeginDisabled(SmokeShaderMode() != 4 || stochasticSmokeFilter || !quadVolumeT || accumulationAudit);
-                    if (ImGui::Checkbox("VDB compute wave march", &vdbCompute))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    ImGui::BeginDisabled(!vdbCompute || eightVolumeT || smokeDistanceTable || vdbSharedLighting ||
-                                         volumeReferenceSampling || volumeLutSkip);
-                    if (ImGui::Checkbox("Wave ray LOD: quad / diagonals / pixel", &vdbNearRayLod))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    ImGui::EndDisabled();
-                    if (vdbCompute && ImGui::Checkbox("Share lighting in dense smoke", &vdbSharedLighting))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    ImGui::EndDisabled();
-                    if (ImGui::Checkbox("Stochastic smoke filtering (experimental)", &stochasticSmokeFilter))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("One voxel per density query in accumulation. Extinction and shadows keep "
-                                          "trilinear filtering.");
-                    if (ImGui::Checkbox("Quad-shared T-LUT", &quadVolumeT))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip(
-                            "Share T at quad center, interpolate over four steps. Density and lighting "
-                            "remain per pixel. Fixed-step VDB also skips quad-wide empty brick intervals. "
-                            "Best suited to fine steps; LUT equality skipping is not used.");
-                    ImGui::BeginDisabled(!quadVolumeT);
-                    if (ImGui::Checkbox("Eight uniform T-LUT anchors (experimental)", &eightVolumeT))
-                        rebuildRequested = preserveMaterialsOnRebuild = true;
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Eight T queries across the quad ray interval, interpolated in view Z. "
-                                          "Density and lighting steps are unchanged. Boundary clipping is separate.");
-                    ImGui::EndDisabled();
-                    if (visibilitySize)
-                        ImGui::Checkbox("Baked smoke ambient occlusion", &smokeAo);
-                    ImGui::SliderFloat("Ray step", &volumeStepSize, .005f, 2.f, "%.3f", ImGuiSliderFlags_Logarithmic);
-                    if (groupMarchActive && PhysicalBrickSelected())
-                    {
                         if (ClassifiedBricks())
                         {
-                            int quality = int(brickLod);
-                            if (ImGui::Combo("Brick LOD", &quality, "Balanced\0Performance\0Low / smooth lighting\0"))
+                            int budget = int(vdbBudget);
+                            if (ImGui::Combo("Sampling budget", &budget, "Standard\0Low\0Minimum\0"))
                             {
-                                bool cacheChanged = (brickLod == avboit::BrickLod::Low) != (quality == int(avboit::BrickLod::Low));
-                                brickLod = avboit::BrickLod(quality);
-                                if (cacheChanged)
-                                    rebuildRequested = preserveMaterialsOnRebuild = true;
+                                vdbBudget = avboit::VdbBudget(budget);
+                                const auto sampling = avboit::SamplingFor(vdbBudget);
+                                volumeStepSize = sampling.stepMeters;
+                                slabMinOcclusion = 1.f - sampling.smoothMaxT;
+                                useDefaultVolumeStep = true;
+                                if (temporalAA) temporalAA->Invalidate();
                             }
                         }
-                        ImGui::Checkbox("Double brick ray step", &coarseBrickSteps);
-                        if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("Doubles the Ray step and raises its cap from one to two voxels along the fastest axis.");
+                        if (vdbMode == VdbMode::Slab)
+                            ImGui::SliderFloat("Min occlusion for cheap shading", &slabMinOcclusion, 0.f, 1.f, "%.2f");
+                        if (SmoothClassifiedLighting() && ImGui::TreeNode("Advanced lighting"))
+                        {
+                            if (ImGui::Checkbox("View-space bicubic lighting", &cubicBrickLighting) && temporalAA)
+                                temporalAA->Invalidate();
+                            ImGui::TreePop();
+                        }
+                        ImGui::EndDisabled();
                     }
-                    if (!(groupMarchActive && PhysicalBrickSelected()) && ImGui::TreeNode("Marching limits"))
-                    {
-                        ImGui::SliderFloat("Low-T threshold", &volumeLowT, .001f, .5f, "%.3f",
-                                           ImGuiSliderFlags_Logarithmic);
-                        ImGui::SliderFloat("Low-T step scale", &volumeStepScale, 1.f, 8.f, "%.1fx");
-                        ImGui::SliderInt("Step budget", &volumeMaxSteps, 16, 512);
-                        ImGui::TreePop();
-                    }
+                    if (ImGui::SliderFloat("Ray step", &volumeStepSize, .005f, 2.f, "%.3f m", ImGuiSliderFlags_Logarithmic))
+                        useDefaultVolumeStep = false;
                 }
                 if (ImGui::CollapsingHeader("OIT sampling"))
                 {
@@ -1888,6 +1885,12 @@ class NativeViewer : public app::IRenderPass
             if (tab3)
             {
                 ImGui::Checkbox("GPU profiler", &showProfilerWindow);
+                if (ImGui::Checkbox("Actor raymarch step heatmap", &marchHeatmap))
+                    rebuildRequested = preserveMaterialsOnRebuild = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Shows the actor marcher. Brick rendering resumes when disabled.");
+                if (marchHeatmap)
+                    ImGui::Checkbox("Show skipped steps", &showSkippedSteps);
                 const char *overlayLabels[] = {"Off",
                                                "Screen requests (RGB)",
                                                "Transparent / main resolve",
@@ -2052,6 +2055,24 @@ class NativeViewer : public app::IRenderPass
             if (preserveMaterialsOnRebuild)
             {
                 // Geometry, material edits, animation/order state and host scene stay live.
+                if (!smokeFrames.empty() && !smokeSequencePath.empty() && SmokePlayback().asset != smokeSequencePath.string())
+                {
+                    const auto previous = smokeSequencePath;
+                    smokeSequencePath = SmokePlayback().asset;
+                    try
+                    {
+                        CreateBakedSmokeResources();
+                    }
+                    catch (const std::runtime_error &error)
+                    {
+                        runtimeError = error.what();
+                        smokeSequencePath = previous;
+                        SmokePlayback().asset = previous.string();
+                        CreateBakedSmokeResources();
+                    }
+                    shadowDirty = true;
+                    if (temporalAA) temporalAA->Invalidate();
+                }
                 profiler.Initialize(GetDevice(), detailedProfiling, profilingEnabled);
                 CreateRenderResources();
             }
@@ -2133,6 +2154,8 @@ class NativeViewer : public app::IRenderPass
         if (stressPreset != 24 && stressPreset != 25)
             volumeDensity = nullptr;
         CreateBakedSmokeResources();
+        if (useDefaultVolumeStep)
+            volumeStepSize = SmokeShaderMode() == 4 ? avboit::SamplingFor(vdbBudget).stepMeters : .5f;
         profiler.Initialize(device, detailedProfiling, profilingEnabled);
         cameraBuffer = Buffer(sizeof(camera), nvrhi::Format::RGBA32_FLOAT, false, "Camera and material controls");
         smokeTrailLut.Create(device, Shader("main", nvrhi::ShaderType::Compute, "shaders/SmokeTrailLut.hlsl"));
@@ -2425,7 +2448,7 @@ class NativeViewer : public app::IRenderPass
                                                         .setKeepInitialState(true)
                                                         .setDebugName("Special interface indices"));
         geometryIndexBuffer = device->createBuffer(nvrhi::BufferDesc()
-                                                       .setByteSize((size_t(transparentVertices) + 42) * sizeof(unsigned))
+                                                       .setByteSize((size_t(transparentVertices) + 6 + VDB_SLAB_INDEX_COUNT) * sizeof(unsigned))
                                                        .setIsIndexBuffer(true)
                                                        .setInitialState(nvrhi::ResourceStates::CopyDest)
                                                        .setKeepInitialState(true)
@@ -2458,12 +2481,21 @@ class NativeViewer : public app::IRenderPass
         CreateRenderResources();
         commands->open();
         // Both proxy triangles share the leading vertex that carries the eight corner lights.
-        constexpr unsigned brickQuadIndices[] = {
-            0, 1, 2, 0, 1, 5,
-            0,2,3, 0,3,1, 7,6,4, 7,4,5, 0,4,6, 0,6,2,
-            7,5,1, 7,1,3, 0,1,5, 0,5,4, 7,3,2, 7,2,6};
+        constexpr unsigned brickQuadIndices[] = {0, 1, 2, 0, 1, 5};
         commands->writeBuffer(geometryIndexBuffer, brickQuadIndices, sizeof(brickQuadIndices),
                               size_t(transparentVertices) * sizeof(unsigned));
+        std::array<unsigned, VDB_SLAB_INDEX_COUNT> slabIndices{};
+        constexpr unsigned row = VDB_SLAB_QUADS + 1;
+        unsigned next = 0;
+        for (unsigned y = 0; y < VDB_SLAB_QUADS; ++y)
+            for (unsigned x = 0; x < VDB_SLAB_QUADS; ++x)
+            {
+                const unsigned a = y * row + x;
+                for (unsigned index : {a, a + 1, a + row, a + row, a + 1, a + row + 1})
+                    slabIndices[next++] = index;
+            }
+        commands->writeBuffer(geometryIndexBuffer, slabIndices.data(), sizeof(slabIndices),
+                              (size_t(transparentVertices) + 6) * sizeof(unsigned));
         commands->writeBuffer(vertexBuffer, vertices.data(), vertices.size() * 16);
         commands->writeBuffer(boundsBuffer, bounds.data(), bounds.size() * 16);
         if (!opaqueSubmission.indices.empty())
@@ -2524,35 +2556,34 @@ class NativeViewer : public app::IRenderPass
             inputs.vdbMarchCompute = Shader("main", nvrhi::ShaderType::Compute, "shaders/VdbMarchCompute.hlsl");
             inputs.vdbRaySpacing = vdbQuarterReference ? 2u : 1u;
         }
-        const bool groupMarch = vdbPartition != VdbPartition::Actor && SupportsVdbPixelBounds(!PhysicalBrickSelected());
-        if (groupMarch || (vdbProxyStencil && lowResolutionVolumes && !vdbCompute && !gameplayGrenade && !smokeFrames.empty()))
+        const bool brickMarch = PhysicalBrickSelected() && SupportsVdbPixelBounds(false);
+        if (brickMarch || (vdbProxyStencil && lowResolutionVolumes && !vdbCompute && !gameplayGrenade && !smokeFrames.empty()))
         {
-            const bool singleBrick = groupMarch && PhysicalBrickSelected();
+            const bool singleBrick = brickMarch;
             if (singleBrick)
             {
                 printf("Physical Q4 bricks: %s resolution, %s lighting\n", lowResolutionVolumes ? "half" : "full",
-                       ClassifiedBricks() ? (vdbPartition == VdbPartition::ClassifiedCube ? "classified cube" : "classified rectangle") :
-                       vdbPartition == VdbPartition::BrickCachedLight ? "cached corner" :
-                       vdbPartition == VdbPartition::BrickVertexLight ?
-                           "vertex corner" :
-                           vdbPartition == VdbPartition::BrickCoarseLight ? "centroid" : "per-step");
-                inputs.vdbGroupVertex = Shader("brickVertex", nvrhi::ShaderType::Vertex,
-                    ClassifiedBricks() ? "shaders/VdbClassifiedBrick.hlsl" : "shaders/VdbBrick.hlsl");
+                       vdbMode == VdbMode::VertexLow ? "vertex Low / single draw" :
+                       vdbMode == VdbMode::Smooth ? "Smooth" : vdbMode == VdbMode::Detailed ? "Detailed" :
+                       vdbMode == VdbMode::Slab ? "View-plane slab" : "per-step reference");
+                inputs.vdbBrickVertex = UseVsClassification() ? VsClassifiedShader(nvrhi::ShaderType::Vertex) : Shader("brickVertex", nvrhi::ShaderType::Vertex,
+                    ClassifiedBricks() ? (vdbMode == VdbMode::Slab ? "shaders/VdbSlabBoundary.hlsl" : "shaders/VdbClassifiedBrick.hlsl")
+                                       : "shaders/VdbBrick.hlsl");
                 if (ClassifiedBricks())
                 {
-                    inputs.brickClassify = Shader("main", nvrhi::ShaderType::Compute, "shaders/VdbClassify.hlsl");
-                    inputs.brickLowPixel = ClassifiedPixel(true);
-                    inputs.brickCube = vdbPartition == VdbPartition::ClassifiedCube;
+                    const bool slab = vdbMode == VdbMode::Slab;
+                    inputs.brickClassify = Shader("main", nvrhi::ShaderType::Compute,
+                        slab ? "shaders/VdbSlabClassify.hlsl" : "shaders/VdbClassify.hlsl");
+                    if (slab)
+                        inputs.slabVertex = Shader("slabVertex", nvrhi::ShaderType::Vertex, "shaders/VdbSlabMesh.hlsl");
+                    inputs.brickLowPixel = slab ? Shader("slabPixel", nvrhi::ShaderType::Pixel, "shaders/VdbSlabMesh.hlsl") : ClassifiedPixel(true);
                 }
-                if (indexedBrickQuads || ClassifiedBricks())
-                    inputs.brickQuadFirstIndex = transparentVertices;
+                inputs.brickQuadFirstIndex = transparentVertices;
             }
-            else if (groupMarch)
-                inputs.vdbGroupVertex = Shader("groupVertex", nvrhi::ShaderType::Vertex, "shaders/VdbGroupVertex.hlsl");
             else
                 inputs.vdbProxyVertex = Shader("main", nvrhi::ShaderType::Vertex, "shaders/VdbProxy.hlsl");
             const auto &frame = smokeFrames.front();
-            if (singleBrick && (vdbPartition == VdbPartition::BrickCachedLight || (ClassifiedBricks() && brickLod == avboit::BrickLod::Low)))
+            if (singleBrick && CachedBrickLod())
             {
                 inputs.vdbCornerCache = Shader("main", nvrhi::ShaderType::Compute, "shaders/VdbCornerCache.hlsl");
                 for (unsigned axis = 0; axis < 3; ++axis)
@@ -2611,6 +2642,8 @@ class NativeViewer : public app::IRenderPass
                 shaders.extinctionVertex =
                     Shader("volumeVertex", nvrhi::ShaderType::Vertex, "shaders/LocalVolumeExtinction.hlsl");
                 shaders.accumulationVertex = shaders.extinctionVertex;
+                if (material.kind == 6 && (SmokeShaderMode() == 2 || SmokeShaderMode() == 4))
+                    shaders.extinctionVertex = Shader("vdbSplatVertex", nvrhi::ShaderType::Vertex, "shaders/LocalVolumeExtinction.hlsl");
                 shaders.computeVolume = material.kind == 6;
                 shaders.halfResolutionPixel =
                     Shader(material.kind == 6 ? "texturedAccumulationHalf" : "volumeAccumulationHalf",
@@ -2980,6 +3013,8 @@ class NativeViewer : public app::IRenderPass
             frame.poisonExtinction = poisonExtinction;
             frame.interfaceDraws = interfaceDraws;
             frame.geometryDraws = geometryDraws;
+            if (UseVsClassification() && uploadedSmokeFrame >= 0)
+                frame.activeBrickCount = smokeFrames.at(uploadedSmokeFrame).back();
             frame.poisonResolve = poisonResolve;
             frame.zeroDepth = EffectiveZeroDepth();
             frame.lastBlurMip = maxBlurMip;
@@ -3005,6 +3040,7 @@ class NativeViewer : public app::IRenderPass
                                         Stage::VolumeAccumulation,
                                         Stage::VolumeUpsample,
                                         Stage::BrickClassify,
+                                        Stage::SlabDraw,
                                         Stage::Accumulation,
                                         Stage::Resolve,
                                         Stage::BlurBase,
@@ -3076,6 +3112,58 @@ class NativeViewer : public app::IRenderPass
         drain();
         profiler.ExportCsv(path, metadata + "; stable_power_state=1");
     }
+    static void WriteRgb(const std::filesystem::path &path, const unsigned char *rgba, size_t pitch,
+                         unsigned width, unsigned height)
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file << "P6\n" << width << " " << height << "\n255\n";
+        std::vector<unsigned char> row(size_t(width) * 3);
+        for (unsigned y = 0; y < height; ++y)
+        {
+            for (unsigned x = 0; x < width; ++x)
+                std::copy_n(rgba + y * pitch + 4 * x, 3, row.data() + 3 * x);
+            file.write(reinterpret_cast<const char *>(row.data()), row.size());
+        }
+    }
+    void CaptureVdbMotion(nvrhi::IFramebuffer *framebuffer)
+    {
+        if (SmokeShaderMode() != 4 || smokeFrames.size() < 2)
+            throw std::runtime_error("VDB motion preview requires an animated Q4 sequence");
+        const auto eye = navigation.Eye();
+        const auto forward = navigation.Forward();
+        const float heading = std::atan2(forward[0], forward[2]);
+        const float pitchAngle = std::asin(std::clamp(forward[1], -1.f, 1.f));
+        auto *color = framebuffer->getDesc().colorAttachments[0].texture;
+        const auto &desc = color->getDesc();
+        auto staging = GetDevice()->createStagingTexture(desc, nvrhi::CpuAccessMode::Read);
+        std::filesystem::create_directories("motion-preview");
+        SmokePlayback().playing = SmokePlayback().loop = true;
+        // Two seconds of continuous 60 Hz history, exported at 24 fps.
+        unsigned written = 0;
+        for (unsigned frame = 0; frame < 120; ++frame)
+        {
+            const float phase = float(frame) * (6.2831853f / 120.f);
+            Animate(1.f / 60.f);
+            navigation.SetPose({eye[0] + .28f * std::sin(phase), eye[1], eye[2] + .32f * (1.f - std::cos(phase))},
+                               heading, pitchAngle);
+            Render(framebuffer);
+            if (frame != (written * 60u) / 24u)
+                continue;
+            commands->open();
+            commands->copyTexture(staging, {}, color, {});
+            commands->close();
+            GetDevice()->executeCommandList(commands);
+            GetDevice()->waitForIdle();
+            size_t pitch = 0;
+            auto pixels = static_cast<const unsigned char *>(
+                GetDevice()->mapStagingTexture(staging, {}, nvrhi::CpuAccessMode::Read, &pitch));
+            if (!pixels) throw std::runtime_error("Motion preview readback failed");
+            WriteRgb(std::filesystem::path("motion-preview") / (std::to_string(written++) + ".ppm"),
+                     pixels, pitch, desc.width, desc.height);
+            GetDevice()->unmapStagingTexture(staging);
+        }
+    }
     void Capture(nvrhi::ITexture *texture, const char *path)
     {
         auto desc = texture->getDesc();
@@ -3102,13 +3190,7 @@ class NativeViewer : public app::IRenderPass
         printf("Interface submission: %u / %u vertices\n",
                allInterface ? transparentVertices : unsigned(interfaceIndices.size()), transparentVertices);
         printf("Interface actor draws: %u\n", unsigned(interfaceDraws.size()));
-        std::ofstream file(path, std::ios::binary);
-        if (!file)
-            throw std::runtime_error("Capture file open failed");
-        file << "P6\n" << desc.width << " " << desc.height << "\n255\n";
-        for (unsigned y = 0; y < desc.height; ++y)
-            for (unsigned x = 0; x < desc.width; ++x)
-                file.write(reinterpret_cast<const char *>(pixels + y * pitch + x * 4), 3);
+        WriteRgb(path, pixels, pitch, desc.width, desc.height);
         GetDevice()->unmapStagingTexture(staging);
         auto schedule =
             static_cast<const unsigned *>(GetDevice()->mapBuffer(scheduleReadback, nvrhi::CpuAccessMode::Read));
@@ -3286,6 +3368,10 @@ class NativeViewer : public app::IRenderPass
                                slice);
                     captureRaw(volumeLighting.opticalDepth, ("native-light-tau-" + suffix + ".f16").c_str(), 2, slice);
                 }
+            if (auto *args = transparency.Resolve().BrickDrawArgs())
+                captureBuffer(args, "native-brick-draw-args.u32");
+            if (auto *instances = transparency.Resolve().SlabInstances())
+                captureBuffer(instances, "native-slab-list.u32");
             captureBuffer(warp, "native-warp.u32");
             captureBuffer(transparency.Volume().ZeroDrawArgs(), "native-zero-draw-args.u32");
             captureBuffer(transparency.Volume().ZeroCandidates(), "native-zero-candidates.u32");
@@ -3432,7 +3518,7 @@ int main(int argc, const char **argv)
         viewer.SetTaa(o.taa);
         viewer.SetStochasticSmokeFilter(o.stochasticSmokeFilter);
         viewer.SetQuadVolumeT(o.quadVolumeT, o.eightVolumeT);
-        viewer.SetVdbPartition(o);
+        viewer.SetVdbMode(o);
         viewer.SetVolumeViews(o.vdbProxyStencil, o.vdbRayHull, o.vdbCompute, o.vdbNearRayLod, o.vdbQuarterReference, o.vdbSharedLighting, o.marchHeatmap, o.showSkippedSteps);
         viewer.SetAccumulationAudit(o.accumulationAudit);
         viewer.SetVolumeLutSkip(o.volumeLutSkip, o.volumeMarchStats, o.volumeReferenceSampling);
@@ -3444,8 +3530,8 @@ int main(int argc, const char **argv)
         viewer.SetMagazineNeighbours(o.magazineNeighbours);
         viewer.SetGameplayGrenade(o.gameplayGrenade, o.grenadeStorage, o.grenadeSkip);
         viewer.SetBakedSmoke(o.bakedSmoke, o.smokeMask, o.smokeDoorOpen, o.smokeAo);
-        viewer.SetSmokeAnimation(o.smokeFrame, o.smokeBrickSkip, o.smokeSequencePath, o.playSmoke);
-        viewer.SetVolumeMarch(o.volumeStepSize, o.volumeLowT, o.volumeStepScale, o.volumeMaxSteps, o.volumeEarlyOut, o.coarseBrickSteps);
+        viewer.SetSmokeAnimation(o.smokeFrame, o.smokeSequencePath, o.playSmoke);
+        viewer.SetVolumeMarch(o.volumeStepSpecified, o.volumeStepSize, o.volumeLowT, o.volumeStepScale, o.volumeMaxSteps, o.volumeEarlyOut);
         viewer.SetCalibration(o.calibrationBoard, o.emissiveGain);
         viewer.SetEmissiveFront(o.emissiveFront);
         viewer.SetOccupancyOverlay(o.occupancyOverlay, o.occupancySlice);
@@ -3511,6 +3597,7 @@ int main(int argc, const char **argv)
             if (o.uiSelfTest)
                 viewer.TestUiInteractions(*gui, framebuffer);
             viewer.Capture(texture, "native-raster.ppm");
+            if (o.vdbMotionPreview) viewer.CaptureVdbMotion(framebuffer);
         }
         else
         {

@@ -34,7 +34,7 @@ def capture(name, flags, *, sponza=True, packed=False):
 if __name__ == "__main__":
     if not (sequence / "sequence.txt").exists():
         raise SystemExit("Prepare the Q4 JangaFX sequence as described in docs/BAKED_SMOKE.zh-CN.md")
-    reference = capture("ps", [])
+    reference = capture("ps", ["--vdb-mode", "actor"])
     masked = capture("ps-proxy-stencil", ["--vdb-proxy-stencil"])
     for name in ("native-numerator.raw", "native-denominator.raw", "native-total-tau.raw",
                  "native-back-numerator.raw", "native-raster.ppm"):
@@ -65,8 +65,6 @@ if __name__ == "__main__":
     skip_stats = texture(skipped / "native-march-counters.rgba32f", "<f4", 4)
     assert np.array_equal(stats, skip_stats) and skip_stats[..., 2].max() > 0
     assert not np.array_equal(Image.open(heat / "native-raster.ppm"), Image.open(skipped / "native-raster.ppm"))
-    disabled = capture("skip-off", ["--volume-skip-view", "--vdb-compute", "--no-smoke-brick-skip"])
-    assert not texture(disabled / "native-march-counters.rgba32f", "<f4", 4)[..., 2].any()
     counts = []
     for label, flags in (("on", []), ("off", ["--no-volume-early-out"])):
         folder = capture("dense-tail-" + label, ["--volume-step-view", "--vdb-compute", "--volume-extinction", "32", *flags])

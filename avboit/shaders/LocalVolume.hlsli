@@ -14,9 +14,6 @@ struct VolumeVaryings
     nointerpolation float3 source : SOURCE;
     nointerpolation float3 axisX : AXISX;
     nointerpolation float3 axisY : AXISY;
-#if VDB_GROUP_MARCH
-    nointerpolation uint3 groupIndex : BRICKGROUP;
-#endif
 };
 float3 VolumeLocal(VolumeVaryings i, float3 v)
 {
@@ -35,9 +32,8 @@ VolumeVaryings LoadVolumeActor(uint id)
     o.position = 0;
     return o;
 }
-VolumeVaryings volumeVertex(uint id : SV_VertexID)
+float4 ProjectVolumeBounds(VolumeVaryings o, uint id)
 {
-    VolumeVaryings o = LoadVolumeActor(id);
     float2 low = 1e30, high = -1e30;
     bool nearCrossing = false;
     for (uint c = 0; c < 8; ++c)
@@ -54,7 +50,12 @@ VolumeVaryings volumeVertex(uint id : SV_VertexID)
     low = nearCrossing ? -1. : clamp(low, -1., 1.);
     high = nearCrossing ? 1. : clamp(high, -1., 1.);
     const float2 corners[6] = {float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1)};
-    o.position = float4(lerp(low, high, corners[uint(Vertices[id * 4 + 3].w)]), 1, 1);
+    return float4(lerp(low, high, corners[uint(Vertices[id * 4 + 3].w)]), 1, 1);
+}
+VolumeVaryings volumeVertex(uint id : SV_VertexID)
+{
+    VolumeVaryings o = LoadVolumeActor(id);
+    o.position = ProjectVolumeBounds(o, id);
     return o;
 }
 bool VolumeInterval(VolumeVaryings i, float2 uv, float opaqueZ, out float2 interval, out float rayZ)
@@ -110,13 +111,6 @@ float2 SampleVolumeData(VolumeVaryings i, float2 uv, float viewZ, float rayZ, fl
 {
     float3 world = Camera[0].xyz + WorldRay(uv) * (viewZ / rayZ);
     float3 local = VolumeLocal(i, world - i.center) / (2. * i.extent) + .5;
-#if VDB_GROUP_MARCH
-    // A step can straddle two groups. Assign each density tap exactly once,
-    // using the same base texel as the apron-aware trilinear lookup.
-    uint3 cell = uint3(clamp(local * VdbSize - .5, 0., float3(VdbSize - 1u)));
-    if (any(cell / 8u != i.groupIndex))
-        return 0.;
-#endif
     return SampleSmokeDensity(local, world, filterRandom);
 }
 float VolumeEmptyRun(VolumeVaryings i, float2 uv, float z, float rayZ, out float recheckDistance)
