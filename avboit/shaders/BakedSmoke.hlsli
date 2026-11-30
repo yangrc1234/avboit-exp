@@ -21,8 +21,12 @@ cbuffer VdbSamplingConstants : register(b3)
     uint VdbActiveListOffset;
     uint3 VdbFootprintSize;
     float VdbAmbientColumnScale;
-#if VDB_RAY_HULL
+#if VDB_RAY_HULL || VDB_DIRECTIONAL_COLUMNS
     float4 VdbAxisLo, VdbAxisHi, VdbDiagonalLo, VdbDiagonalHi;
+#endif
+#if VDB_DIRECTIONAL_COLUMNS
+    float VdbColumnScale;
+    uint VdbDirectionalGi, VdbDirectionalDirect;
 #endif
 };
 #endif

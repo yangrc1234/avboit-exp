@@ -63,6 +63,8 @@ python tools/fetch_sponza.py
 下载后不用重新编译，也可以在 ImGui 中选择 **Background → Sponza**。
 Sponza 的独立许可见 [第三方授权](THIRD_PARTY_NOTICES.md)。
 
+**可选的 JangaFX 烟雾场景。** 仓库不附带 VDB 动画。从 [JangaFX 官网](https://jangafx.com/software/embergen/download/free-vdb-animations) 下载 **High-Res Smoke Plume**（CC0），按[本地导入步骤](docs/BAKED_SMOKE.zh-CN.md#jangafx-import)转换后，在 **Scene → JangaFX / animated VDB smoke** 打开。
+
 默认 **2560×1440、120 FPS**；场景、画质和 Scene fixtures 均可在 ImGui 中即时切换。
 WASD/QE 移动、右键转视角、Home 复位；B 切换 bilinear/bicubic，G 开关磨砂，V 开关 VFX，空格暂停动画。
 

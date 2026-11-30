@@ -2,6 +2,39 @@
 
 当前面板以 **Smooth**、**Detailed** 和 **View-plane slab** 命名。下表中的 CS Low 对应 Smooth，CS Balanced 对应 Detailed。各次实验的名字和计时按当时版本保留。当前可用命令见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md)。
 
+## 64³ 稀疏 BC4 与 8³ 六方向自阴影
+
+JangaFX 固定第 80 帧，Sponza 近景相机 10，单 actor，extinction 6。RTX 3070 开启 StablePowerState，2560×1440，半分辨率积累、TAA、Slab + Low。四种组合按相反顺序各测两轮，每轮 160 帧。下表为两轮 GPU 中位数的均值，单位 ms。阴影列包含常规阴影，整帧也包含不透明接收表面的着色。
+
+| 密度 | 体积阴影 | Shadow | Extinction splat | Volume accumulation | 整帧 |
+|---|---|---:|---:|---:|---:|
+| Q4 | MSM | 0.239 | 0.205 | 0.505 | 4.550 |
+| 稀疏 BC4 | MSM | 0.228 | 0.177 | 0.465 | 4.474 |
+| Q4 | 六方向 | 0.076 | 0.204 | 0.502 | 4.262 |
+| 稀疏 BC4 | 六方向 | 0.076 | 0.178 | 0.461 | 4.195 |
+
+BC4 路径已回退，上表保留实验结果。当前烟雾使用稀疏 Q4。运行 `python tools/bake_directional_columns.py <序列目录>` 生成 `columns.r8`。在 Smooth 或 View-plane slab 下选中 VDB actor，即可切换 **Six-direction self-shadow**。命令行可用 `--vdb-directional-shadow` 配合 `--smoke-sequence`。
+
+六方向资源每帧 3072 B。每个方向烘焙到体积边界的密度积分，在光照缓存中按局部光线方向和世界尺度重建光学厚度，并保留常规阴影和原有多重散射响应。该模式关闭体积 MSM，因此烟雾投到场景和其他烟团的阴影会消失。烘焙列也不会随运行时的 gameplay mask 改变。
+
+## 多团烟雾前后叠加（2026-11-30）
+
+在 Sponza 的近景相机 10 上，用 `--headless --stress 24 --vdb-stack 3` 放置三个独立的烟雾 actor。它们共享 JangaFX 第 80 帧，世界包围盒边长均为 3.4 m，沿视线间隔 3.5 m。后方的烟屏幕投影更小。使用 RTX 3070、StablePowerState、2560×1440、Slab + Low、10 cm 步长、半分辨率体积、TAA 和常规 Zero-T 深度。
+
+下表为体积 accumulation + upsample 的逐帧 GPU 耗时中位数，单位 ms。每次测 160 帧，交换顺序重复两轮。参考 shader 保留视锥剔除、T-LUT 查询和 slab 合并投票，仅将本来因 T=0 被剔除的 brick 送入独立 draw 走一步着色。最后一列为两轮中三团烟的配对差值。
+
+| 体素、消光 | 一团 | 两团 | 三团 | 三团关闭 T=0 剔除 | 三团剔除节省 |
+|---|---:|---:|---:|---:|---:|
+| 64³，6/m | 0.776 | 0.854 | 0.900 | 0.902 | 0.002 |
+| 128³，6/m | 0.921 | 1.045–1.047 | 1.117 | 1.123–1.125 | 0.006–0.008 |
+| 64³，24/m | 0.721 | 0.765 | 0.792 | 0.834–0.835 | 约 0.042 |
+
+三团 64³ 浓烟时，最后一个 actor 的独立 brick 从 718 减到 35。分类前已经完成体积消光 splat 和 T-LUT integration；每个 actor 的角点光照缓存也在分类前计算。图像上采样在三个 actor 全部画完后执行一次，两个消光配置下都是约 0.270 ms。
+
+单独对每个 actor 的两次 indirect draw 合计打 GPU 时间戳，24/m 时，开启剔除前后的前、中、后三层分别为 0.435→0.417、0.044→0.025、0.017→0.011 ms。前层内的自遮挡也计入收益。
+
+将分类读到的 T 在组内投票前按阈值归零，会同时改变 slab 合并分组。64³ 三团烟、6/m 时，1% / 5% 阈值比精确零分别省 0.009 / 0.024 ms。在 24/m 的右侧轮廓可见缺口，两个阈值在固定烟雾区域（x=720..1829、y=230..1419）的最大 RGB 通道绝对差 P99 均约 34/255。保留 T=0 默认判定。
+
 ## 低配烟雾的体素分辨率（2026-11-29）
 
 RTX 3070，StablePowerState，View-plane slab + Low，半分辨率体积，TAA，10 cm 步长，消光 6/m。Sponza 中固定 JangaFX 第 80 帧，两档都用 Q4 和 3.4 m 的世界包围盒。表内是两轮各 160 帧的 GPU 中位数范围，按帧相加体积 accumulation 和 upsample，单位 ms。共享 AVBOIT 及阴影单独计时。

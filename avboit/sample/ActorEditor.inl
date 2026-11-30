@@ -471,6 +471,16 @@ void DrawActorEditor()
             uiHalfVoxel.x += 7.f;
             uiHalfVoxel.y += 7.f;
         }
+        if (UseTextureVdb() && directionalColumns.Available())
+        {
+            bool changed = ImGui::Checkbox("Six-direction self-shadow (replaces volume MSM)", &requestColumns);
+            changed |= ImGui::Checkbox("Directional occlusion for SH GI", &directionalGi);
+            if (changed)
+            {
+                rebuildRequested = preserveMaterialsOnRebuild = true;
+                if (temporalAA) temporalAA->Invalidate();
+            }
+        }
         ImGui::Checkbox("Play", &a.vdb->playing);
         ImGui::SameLine();
         ImGui::Checkbox("Loop", &a.vdb->loop);

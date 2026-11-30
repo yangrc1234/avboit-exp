@@ -105,6 +105,7 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     oitInputs.smokeTrails = inputs.smokeTrails;
     oitInputs.smokeTrailCandidates = inputs.smokeTrailCandidates;
     oitInputs.gameplaySmokeMask = inputs.gameplaySmokeMask;
+    oitInputs.directionalColumns = inputs.directionalColumns;
     oitInputs.smokeVisibility = inputs.smokeVisibility;
     oitInputs.volumeLights = inputs.volumeLights;
     oitInputs.regularLightDepth = inputs.regularLightDepth;

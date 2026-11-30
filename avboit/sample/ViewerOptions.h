@@ -60,6 +60,9 @@ struct ViewerOptions
     bool volumeUpsampleTest = false;
     int volumeScatteringOctaves = 2;
     float initialVolumeExtinction = -1.f, shellOffsetBins = 0;
+    bool vdbColumns = false, directionalGi = true;
+    float volumeGiIntensity = .035f;
+    int vdbStack = 1;
     bool flattenShell = true;
     unsigned magazineOrdering = 2; // Scene 34: geometric, uniform flat group, depth-weighted flat group.
     bool magazineNeighbours = false;

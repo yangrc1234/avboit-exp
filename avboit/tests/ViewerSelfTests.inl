@@ -85,6 +85,23 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
                         SmokePlayback().playing)
                         throw std::runtime_error("VDB mode switch lost its selection, ray step or playback state");
                 }
+                for (unsigned index : {0u, 2u, 1u})
+                {
+                    chooseTab(2);
+                    const float frame = SmokePlayback().frame;
+                    click(uiQualityPresets[index]);
+                    if (!MatchesQualityPreset(qualityPresets[index]) || SmokePlayback().frame != frame ||
+                        SmokePlayback().playing || transparency.Gaussian().Output()->getDesc().mipLevels != frostMipCount ||
+                        bool(directionalColumns.texture) != NeedColumns())
+                        throw std::runtime_error("Quality preset failed to apply or changed VDB playback");
+                }
+                click(uiCubic);
+                for (const auto &p : qualityPresets)
+                    if (MatchesQualityPreset(p))
+                        throw std::runtime_error("Manual frost override still matches a preset");
+                chooseTab(2);
+                click(uiQualityPresets[1]);
+                printf("Low, High, Medium and Custom quality controls passed\n");
             }
             chooseTab(0);
             pump();

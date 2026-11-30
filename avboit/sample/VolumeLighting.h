@@ -9,7 +9,7 @@ namespace avboit
 {
 // Shared with VolumeLighting.hlsli. Matrices are row-major world-to-UVZW,
 // followed by their inverses. Shadow rays use near=1, far=0 (Reversed-Z).
-using VolumeLightData = std::array<std::array<float, 4>, 40>;
+using VolumeLightData = std::array<std::array<float, 4>, 44>;
 struct VolumeScatteringSettings
 {
     int octaves = 2; // Additional octaves; zero reproduces single scattering.
@@ -18,6 +18,8 @@ struct VolumeScatteringSettings
 struct SceneLightingSettings
 {
     bool animateSpot = true, volumeShadows = true;
+    float volumeGiIntensity = .035f;
+    float volumeGiTilt = .64f; // Radians from world up toward +X.
     float sunIntensity = 2.f, spotIntensity = 80.f;
     std::array<float, 3> sunDirection = {.08f, -1.f, .25f};
     std::array<float, 3> spotPosition = {-2.f, 3.6f, 2.5f};

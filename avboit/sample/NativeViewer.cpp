@@ -32,6 +32,7 @@
 #include "sample/SmokeCoverage.h"
 #include "sample/SmokeGpuBricks.h"
 #include "sample/VdbRayHull.h"
+#include "sample/DirectionalColumns.h"
 #include "shaders/VdbSlabGrid.h"
 #include "sample/TemporalAA.h"
 #include "sample/TransformGizmo.h"
@@ -69,6 +70,7 @@ class NativeViewer : public app::IRenderPass
     std::array<ImVec2, 4> uiTabs;
     bool showProfilerWindow = false;
     ImVec2 uiVdbMode;
+    std::array<ImVec2, 3> uiQualityPresets;
     ImVec2 uiHalfVoxel;
     std::array<ImVec2, 3> uiVdbModeChoices;
     ImVec2 uiMipLow, uiMipHigh, uiBackground, uiDemoCase;
@@ -115,6 +117,7 @@ class NativeViewer : public app::IRenderPass
     bool taaEnabled = true;
     std::unique_ptr<avboit::TemporalAA> temporalAA;
     float initialVolumeExtinction = -1.f, initialShellOffset = 0;
+    int vdbStack = 1;
     bool flattenShell = true;
     unsigned magazineOrdering = 2;
     bool magazineNeighbours = false;
@@ -203,6 +206,12 @@ class NativeViewer : public app::IRenderPass
     bool smokeDistanceTable = false;
     int uploadedSmokeFrame = -1;
     bool uploadedActiveBrickList = false;
+    avboit::DirectionalColumns directionalColumns;
+    bool requestColumns = false, directionalGi = true;
+    bool UseTextureVdb() const { return CachedBrickLod() && SupportsVdbPixelBounds(false); }
+    bool UseColumns() const { return requestColumns && directionalColumns.Available() && UseTextureVdb(); }
+    bool UseDirectionalGi() const { return directionalGi && smokeAo && directionalColumns.Available() && UseTextureVdb(); }
+    bool NeedColumns() const { return UseColumns() || UseDirectionalGi(); }
     void UploadSmokeFrame()
     {
         if (smokeFrames.empty())
@@ -212,6 +221,7 @@ class NativeViewer : public app::IRenderPass
         const auto &frame = smokeFrames[frameIndex];
         const bool needsList = UseVsClassification();
         const bool upload = frameIndex != uploadedSmokeFrame || (needsList && !uploadedActiveBrickList);
+        if (NeedColumns()) directionalColumns.Upload(commands, frameIndex);
         if (!upload && smokeAo == uploadedSmokeAo)
             return;
         // Q4 CPU frames end with [active IDs, count]. Only the direct draws consume the IDs.
@@ -239,6 +249,8 @@ class NativeViewer : public app::IRenderPass
             uint32_t footprintSize[3];
             float ambientColumnScale;
             avboit::VdbRayHull rayHull;
+            float columnScale;
+            uint32_t directionalGi, directionalDirect;
         } constants{};
         const auto &mask = gameplaySmokeMask->getDesc();
         const uint32_t maskSize[] = {mask.width, mask.height, mask.depth};
@@ -249,10 +261,13 @@ class NativeViewer : public app::IRenderPass
             constants.footprintSize[axis] = std::max(constants.size[axis], maskSize[axis]);
         }
         constants.ambientColumnScale = smokeAo ? maxAmbientColumn : 0.f;
+        constants.directionalGi = UseDirectionalGi();
+        constants.directionalDirect = UseColumns();
+        constants.columnScale = directionalColumns.scale;
         constants.payloadOffset = frame[5];
         constants.activeListOffset = unsigned(payloadWords);
         constants.rayHull = smokeFrameHulls[frameIndex];
-        static_assert(offsetof(SamplingConstants, rayHull) == 48 && sizeof(SamplingConstants) == 112);
+        static_assert(offsetof(SamplingConstants, rayHull) == 48 && offsetof(SamplingConstants, columnScale) == 112);
         commands->writeBuffer(smokeSampling, &constants, sizeof(constants));
     }
 
@@ -729,6 +744,8 @@ class NativeViewer : public app::IRenderPass
             defines = {{"BRICK_PIXEL_STRIDE", lowResolutionVolumes ? "2" : "1"}};
             permutations = &defines;
         }
+        if (NeedColumns() && std::string(file) == "shaders/VdbCornerCache.hlsl")
+            file = "shaders/DirectionalCornerCache.hlsl";
         auto shader = shaders->CreateShader(file, entry, permutations, type);
         if (!shader)
             throw std::runtime_error(entry);
@@ -967,6 +984,7 @@ class NativeViewer : public app::IRenderPass
         auto device = GetDevice();
         smokeFrames.clear();
         visibilityFrames.clear();
+        directionalColumns = {};
         smokeVisibility = nullptr;
         visibilitySize = 0;
         maxAmbientColumn = 0.f;
@@ -983,6 +1001,7 @@ class NativeViewer : public app::IRenderPass
             if (!(manifest >> count >> smokeFps) || count == 0 || count > 1024 || !std::isfinite(smokeFps) ||
                 smokeFps <= 0)
                 throw std::runtime_error("Invalid smoke sequence manifest");
+            directionalColumns.Load(directory / "columns.r8", count);
             auto visibilityPath = directory / "ambient-visibility.bin";
             if (std::filesystem::exists(visibilityPath))
             {
@@ -1213,6 +1232,53 @@ class NativeViewer : public app::IRenderPass
         rebuildRequested = true;
         preserveMaterialsOnRebuild = true;
     }
+    struct QualityPreset
+    {
+        const char *name;
+        unsigned zSlices, frostMips;
+        bool cubicFrost, halfVolumes;
+        VdbMode mode;
+        avboit::VdbBudget sampling;
+        bool cubicLighting, directionalShadow;
+    };
+    static constexpr QualityPreset qualityPresets[] = {
+        {"Low",    64, 3, false, true,  VdbMode::Slab,   avboit::VdbBudget::Low,      false, true},
+        {"Medium", 128, 3, true, true,  VdbMode::Smooth, avboit::VdbBudget::Standard, false, false},
+        {"High",   128, 5, true, false, VdbMode::Smooth, avboit::VdbBudget::Standard, true,  false},
+    };
+
+    float PresetRayStep(const QualityPreset &preset) const
+    {
+        return SmokeShaderMode() == 4 ? avboit::SamplingFor(preset.sampling).stepMeters : .5f;
+    }
+
+    bool MatchesQualityPreset(const QualityPreset &p) const
+    {
+        return depthBudget == p.zSlices && frostMipCount == p.frostMips && cubic == p.cubicFrost &&
+               lowResolutionVolumes == p.halfVolumes && vdbMode == p.mode && vdbBudget == p.sampling &&
+               cubicBrickLighting == p.cubicLighting && requestColumns == p.directionalShadow &&
+               sceneLighting.volumeShadows && std::abs(volumeStepSize - PresetRayStep(p)) < .0001f &&
+               (p.mode != VdbMode::Slab || std::abs(slabMinOcclusion - (1.f - avboit::SamplingFor(p.sampling).smoothMaxT)) < .0001f);
+    }
+
+    void ApplyQualityPreset(const QualityPreset &p)
+    {
+        depthBudget = p.zSlices;
+        frostMipCount = p.frostMips;
+        cubic = p.cubicFrost;
+        lowResolutionVolumes = p.halfVolumes;
+        vdbMode = p.mode;
+        vdbBudget = p.sampling;
+        cubicBrickLighting = p.cubicLighting;
+        requestColumns = p.directionalShadow;
+        sceneLighting.volumeShadows = true;
+        useDefaultVolumeStep = true;
+        volumeStepSize = PresetRayStep(p);
+        slabMinOcclusion = 1.f - avboit::SamplingFor(p.sampling).smoothMaxT;
+        rebuildRequested = preserveMaterialsOnRebuild = true;
+        if (temporalAA) temporalAA->Invalidate();
+    }
+
     void SetVdbMode(const avboit::ViewerOptions &options)
     {
         vdbBudget = options.vdbBudget;
@@ -1314,6 +1380,13 @@ class NativeViewer : public app::IRenderPass
             FireSmokeShot(true);
     }
     void SetInitialVolumeExtinction(float value) { initialVolumeExtinction = value; }
+    void SetDirectionalLighting(bool direct, bool gi, float intensity)
+    {
+        requestColumns = direct;
+        directionalGi = gi;
+        sceneLighting.volumeGiIntensity = intensity;
+    }
+    void SetVdbStack(int layers) { vdbStack = layers; }
     void SetTaa(bool enabled) { taaEnabled = enabled; }
     void SetHardwareDepth(bool enabled) { hardwareDepth = enabled; }
     void SetExtinctionOptions(bool dense, bool poison, bool slope)
@@ -1671,6 +1744,10 @@ class NativeViewer : public app::IRenderPass
                 }
                 if (donutScene)
                     ImGui::Checkbox("Volumetric moment shadows", &sceneLighting.volumeShadows);
+                    if (ImGui::SliderFloat("Volume GI intensity", &sceneLighting.volumeGiIntensity, 0.f, .5f, "%.3f") && temporalAA)
+                        temporalAA->Invalidate();
+                    if (ImGui::SliderAngle("Volume GI probe tilt", &sceneLighting.volumeGiTilt, -180.f, 180.f) && temporalAA)
+                        temporalAA->Invalidate();
                 ImGui::TextWrapped("Select lights, emissive meshes and VFX in Actors to edit their properties. Scene "
                                    "fixture toggles rebuild the preset.");
                 if (ImGui::CollapsingHeader("Camera presets"))
@@ -1698,6 +1775,23 @@ class NativeViewer : public app::IRenderPass
             uiTabs[2] = itemCenter();
             if (tab2)
             {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Preset");
+                bool custom = true;
+                for (unsigned i = 0; i < uiQualityPresets.size(); ++i)
+                {
+                    const auto &p = qualityPresets[i];
+                    const bool active = MatchesQualityPreset(p);
+                    custom &= !active;
+                    ImGui::SameLine();
+                    if (ImGui::RadioButton(p.name, active) && !active) ApplyQualityPreset(p);
+                    uiQualityPresets[i] = itemCenter();
+                }
+                if (custom)
+                {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("Custom");
+                }
                 if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen))
                 {
                     if (ImGui::Checkbox("Temporal anti-aliasing (TAA)", &taaEnabled))
@@ -2206,6 +2300,12 @@ class NativeViewer : public app::IRenderPass
             for (const auto &q : avboit::BuildInversionBoard().opaque)
                 Quad(q.center, q.x, q.y, q.color, q.transmission, q.kind, false);
         auto fixture = avboit::BuildStressFixture(stressPreset);
+        for (int layer = 1; stressPreset == 24 && layer < vdbStack; ++layer)
+        {
+            auto smoke = fixture.volumes.front();
+            smoke.center[2] += 3.5f * layer;
+            fixture.volumes.push_back(smoke);
+        }
         viewVertexRanges.clear();
         viewObjects.clear();
         for (const auto &q : fixture.opaque)
@@ -2514,6 +2614,8 @@ class NativeViewer : public app::IRenderPass
     void CreateRenderResources()
     {
         auto *device = GetDevice();
+        directionalColumns.SetResident(device, NeedColumns());
+        uploadedSmokeFrame = -1; // Refresh lighting choices even when playback is paused.
         volumeWidth = (Width + volumeScale - 1) / volumeScale;
         volumeHeight = (Height + volumeScale - 1) / volumeScale;
         rays = volumeWidth * volumeHeight;
@@ -2536,7 +2638,7 @@ class NativeViewer : public app::IRenderPass
         using B = nvrhi::BindingSetItem;
         using D = nvrhi::BindingSetDesc;
         volumeLighting.Create(device, Shader("main", nvrhi::ShaderType::Compute, "shaders/VolumeShadow.hlsl"),
-                              volumeDensity, linear, unsigned(localVolumes.size()), donutScene != nullptr, smokeBricks,
+                              volumeDensity, linear, unsigned(localVolumes.size()), donutScene != nullptr && !UseColumns(), smokeBricks,
                               gameplaySmokeMask, smokeTrailBuffer, smokeTrailLut.candidates, smokeSampling);
         if (donutScene)
             donutScene->SetVolumeLighting(volumeLighting);
@@ -2614,6 +2716,7 @@ class NativeViewer : public app::IRenderPass
         inputs.smokeTrails = smokeTrailBuffer;
         inputs.smokeTrailCandidates = smokeTrailLut.candidates;
         inputs.gameplaySmokeMask = gameplaySmokeMask;
+        inputs.directionalColumns = NeedColumns() ? directionalColumns.texture.Get() : nullptr;
         inputs.smokeVisibility = smokeVisibility ? smokeVisibility : gameplaySmokeMask;
         inputs.volumeLights = volumeLighting.lights;
         inputs.regularLightDepth = donutScene ? donutScene->ShadowTexture() : volumeLighting.fallbackDepth.Get();
@@ -3360,7 +3463,7 @@ class NativeViewer : public app::IRenderPass
                 GetDevice()->unmapBuffer(readback);
             };
             captureBuffer(volumeLighting.lights, "native-volume-lights.f32");
-            if (donutScene && !localVolumes.empty() && sceneLighting.volumeShadows)
+            if (donutScene && !localVolumes.empty() && sceneLighting.volumeShadows && !UseColumns())
                 for (unsigned slice = 0; slice < 3; ++slice)
                 {
                     const std::string suffix = std::to_string(slice);
@@ -3523,6 +3626,8 @@ int main(int argc, const char **argv)
         viewer.SetAccumulationAudit(o.accumulationAudit);
         viewer.SetVolumeLutSkip(o.volumeLutSkip, o.volumeMarchStats, o.volumeReferenceSampling);
         viewer.SetInitialVolumeExtinction(o.initialVolumeExtinction);
+        viewer.SetDirectionalLighting(o.vdbColumns, o.directionalGi, o.volumeGiIntensity);
+        viewer.SetVdbStack(o.vdbStack);
         viewer.SetVolumeScattering(o.volumeScatteringOctaves);
         viewer.SetInitialShellOffset(o.shellOffsetBins);
         viewer.SetFlattenShell(o.flattenShell);

@@ -333,7 +333,15 @@ void DonutSceneHost::UpdateLights(float time, const std::array<float, 3> &eye, c
     data[1] = {position.x, position.y, position.z, settings.spotIntensity};
     data[2] = {spotDirection.x, spotDirection.y, spotDirection.z, std::cos(65.f * 3.14159265f / 360.f)};
     data[3] = {1.f, .85f, .65f, std::cos(42.f * 3.14159265f / 360.f)};
-    data[4] = {.035f, 1.f, settings.volumeShadows ? 1.f : 0.f, 0};
+    data[4] = {settings.volumeGiIntensity, 1.f, settings.volumeShadows ? 1.f : 0.f, 0};
+    // Authored L1 probe: cool sky and warm bounce with the same spherical mean.
+    // Coefficients include SH normalization, so evaluation is C0 + dot(Cxyz, direction).
+    const float mean = settings.volumeGiIntensity;
+    data[40] = {mean, mean, mean, 0.f};
+    const float3 gradient = float3(-.72f, -.05f, .86f) * mean;
+    const float3 probeAxis(std::sin(settings.volumeGiTilt), std::cos(settings.volumeGiTilt), 0.f);
+    for (unsigned axis = 0; axis < 3; ++axis)
+        data[41 + axis] = {gradient.x * probeAxis[axis], gradient.y * probeAxis[axis], gradient.z * probeAxis[axis], 0.f};
     auto matrix = [&](unsigned base, float4x4 value)
     {
         for (unsigned row = 0; row < 4; ++row)

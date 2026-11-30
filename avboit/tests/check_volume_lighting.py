@@ -49,7 +49,7 @@ def main():
         numerator = texture(folder / "native-numerator.raw", "<f2", 4)[..., :3].astype("f4")
         assert np.isfinite(color).all() and np.isfinite(numerator).all()
         assert (color >= 0).all() and (numerator >= 0).all()
-        data = np.fromfile(folder / "native-volume-lights.f32", "<f4", count=40 * 4).reshape(40, 4)
+        data = np.fromfile(folder / "native-volume-lights.f32", "<f4", count=44 * 4).reshape(44, 4)
         assert np.isfinite(data).all()
         return folder, color, numerator, data
 

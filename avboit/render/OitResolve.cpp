@@ -139,6 +139,7 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
             .addItem(B::Sampler(0, inputs.linear)).addItem(B::Sampler(4, shadowComparison))
             .addItem(B::TypedBuffer_SRV(15, inputs.camera))
             .addItem(B::PushConstants(4, sizeof(uint32_t))).addItem(B::Texture_UAV(0, m_cornerLight));
+        if (inputs.directionalColumns) desc.addItem(B::Texture_SRV(41, inputs.directionalColumns));
         if (!nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::Compute, 0, desc,
                                                      m_cornerLayout, m_cornerBindings))
             throw std::runtime_error("VDB corner lighting bindings");
@@ -351,6 +352,7 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
         for (unsigned j = 0; j < targets.size(); ++j)
             desc.addItem(B::Texture_UAV(j, targets[j]));
         desc.addItem(B::PushConstants(4, 8));
+        if (inputs.directionalColumns) desc.addItem(B::Texture_SRV(41, inputs.directionalColumns));
         if (!nvrhi::utils::CreateBindingSetAndLayout(device, nvrhi::ShaderType::Compute, 0, desc, m_marchLayout,
                                                      m_marchBindings))
             throw std::runtime_error("VDB compute bindings");

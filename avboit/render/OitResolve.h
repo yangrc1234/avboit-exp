@@ -24,7 +24,7 @@ struct OitResolveInputs
     nvrhi::BufferHandle vertices, indices, camera, materials, warp;
     nvrhi::BufferRange vertexRange;
     nvrhi::TextureHandle lut, opaque, interfaceDepth, interfaceSurface, interfaceOffset, screenTiles;
-    nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity, gameplaySmokeMask, smokeVisibility;
+    nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity, gameplaySmokeMask, smokeVisibility, directionalColumns;
     nvrhi::BufferHandle smokeBricks, smokeTrails, smokeSampling;
     nvrhi::TextureHandle smokeTrailCandidates;
     nvrhi::BufferHandle volumeLights;

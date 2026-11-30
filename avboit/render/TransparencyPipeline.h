@@ -32,7 +32,7 @@ struct TransparencyInputs
     nvrhi::BufferHandle vertices, bounds, camera, materials, interfaceIndices, geometryIndices;
     nvrhi::BufferRange transparentRange;
     nvrhi::TextureHandle opaqueColorDepth;
-    nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity, gameplaySmokeMask, smokeVisibility;
+    nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity, gameplaySmokeMask, smokeVisibility, directionalColumns;
     nvrhi::BufferHandle smokeBricks, smokeTrails, smokeSampling;
     nvrhi::TextureHandle smokeTrailCandidates;
     nvrhi::BufferHandle volumeLights;

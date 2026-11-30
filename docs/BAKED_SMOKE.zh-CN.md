@@ -13,6 +13,10 @@
 | **Detailed** | T 高于 0.50 时逐步计算光照，低透射部分在交段内取一次抖动光照样本。适合检查细小的阴影变化。 |
 | **View-plane slab**（实验） | 遮挡充分的相邻 brick 合并为视平面网格。**Min occlusion for cheap shading** 默认 0.30；降低它会扩大网格着色的范围。 |
 
+**Quality** 页顶部的 Low / Medium / High 同时设置 AVBOIT 深度层数、磨砂滤波和局部体积画质。Low 用半分辨率 slab 和 10 cm 步长，支持时以六方向数据近似烟雾自阴影。Medium 用半分辨率 Smooth 和 5 cm 步长，High 切到全分辨率 Smooth 和 bicubic 光照重建。两档都使用体积 MSM。单独调参后会显示 Custom。
+
+Smooth 和 slab 的光照缓存可使用同一份六方向数据计算间接光。场景提供一阶世界空间 RGB SH，六个轴向的入射光分别乘上该方向的透射率，然后取平均。烘焙存的是密度柱积分，运行时按当前消光与轴向尺寸还原光学厚度。**Actors → Directional occlusion for SH GI** 控制间接光，六方向直接光自阴影可独立切换。缺少六方向数据时使用标量环境遮挡。
+
 **Sampling budget** 可在同一镜头即时切换。下表的 T 是进入便宜档所允许的最大前侧透射率；slab 需要同组八个 brick 都满足条件才能合并或加粗。所有档继续使用相同的 Q4 密度、XY 网格、TAA 和分辨率设置。
 
 | 采样预设 | 细步长 | Smooth / slab 便宜档 T | Detailed 便宜档 T | slab 双倍层距 T |
@@ -206,31 +210,26 @@ Noise 使用 ALL cache 和 resumable bake；该版本的分阶段 bake 曾生成
 起始暂停于第 79 帧。Quality → Volumes 中点 Restart smoke 可从头播放。
 这是一份视觉对照配置，不是性能默认值。轮廓和动态更完整，但着色仍偏软，尚未达到最终烟雾弹效果。
 
+<a id="jangafx-import"></a>
+
 ## JangaFX 成品资产对照
 
 `Smoke_Plume_01.rar` 来自 JangaFX 的 High-Res Smoke Plume 免费资产，包内授权为 CC0。
 实测包含编号 0–165 的 166 个 VDB（官网标注 167 帧）。simulation_time 从 4.75 秒开始，
 相邻帧相差 1/60 秒，因此按 60 FPS 播放，不宣称无缝循环，也不是从点燃开始的烟雾弹。
 
-解压到 `build/jangafx-smoke/source` 后：
+**Local import.** With Python and Node.js 22.12+ installed, extract the archive under `build/jangafx-smoke/source` and run the commands below from the repository root.
+
+**本地导入。** 安装 Node.js 22.12+ 和 Python，从仓库根目录运行。将压缩包解到 `build/jangafx-smoke/source`，让 `Smoke_Plume_01` 子目录直接包含 VDB 帧。下面生成场景菜单默认读取的 128³ Q4 动画及其六方向遮挡数据。
 
 ```powershell
-.venv/Scripts/python.exe tools/prepare_jangafx_smoke.py build/jangafx-smoke/source/Smoke_Plume_01 --reader build/volume-import/openvdb.js --output build/jangafx-smoke/sequence128
-./tools/preview_jangafx_smoke.ps1
+python -m pip install numpy
+npm install --prefix build/volume-import --ignore-scripts openvdb@0.5.1
+python tools/prepare_jangafx_smoke.py build/jangafx-smoke/source/Smoke_Plume_01 --reader build/volume-import/node_modules/openvdb/index.js --output build/jangafx-smoke/sequence128-4bit --precision 4bit
+python tools/bake_directional_columns.py build/jangafx-smoke/sequence128-4bit
 ```
 
-导入器专用于此资产：数值排序，验证帧号、时间戳、网格变换和 bounds。原索引域
-288×512×320、Y-up，填空扩展为 512³ 正方体并重采样到 128³，不拉伸形状、不逐帧归一化。
-每个输出 voxel 取八个子样本平均，保存 FP16 sparse brick；这会损失原始高频细节，
-不是原生分辨率参考。授权副本与来源写入转换目录。原始 VDB 和转换资产均保留在本地
-忽略目录，不纳入 MIT 代码资产、不提交大文件。运行时按整数帧播放并支持 brick 跳空。
-
-从同一 FP16 序列生成默认的 4-bit 三线性版本，保持分辨率、bounds 和帧序列不变：
-
-```powershell
-.venv/Scripts/python.exe tools/requantize_smoke_sequence.py build/jangafx-smoke/sequence128 build/jangafx-smoke/sequence128-4bit
-./tools/preview_jangafx_smoke.ps1 -Precision 4bit
-```
+打开 **Scene → JangaFX / animated VDB smoke** 即可播放。导入器按帧号排序并验证时间戳与 bounds，将原始 288×512×320 索引域填空至 512³，按每个输出体素八个子样本重采样，保留长宽比。输出目录内保存来源和原包授权。下文需要 FP16 对照时，将同一导入命令的输出目录改为 `sequence128`、精度改为 `--precision half`。
 
 预览和场景菜单优先选择 4-bit 资产。预览脚本的 `-ReferenceSampling` 启用固定四次密度采样的对照变体。预览始终取 floor(frame)，只上传和采样当前帧。`-Precision half` 使用 FP16。预览脚本仍为高质量全分辨率配置，性能对照条件见 `SMOKE_PERFORMANCE.zh-CN.md`。
 

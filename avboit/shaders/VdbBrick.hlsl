@@ -222,7 +222,7 @@ void AddBrickLight(inout BrickTargets o, float3 materialColor, float2 uv, float3
 #if CLASSIFIED_BRICK
         source *= EvaluateVolumeLighting(Camera[0].xyz + ray * t, visibility);
 #else
-        source *= max(T.r, max(T.g, T.b)) < .001 ? VolumeLights[4].xxx * visibility :
+        source *= max(T.r, max(T.g, T.b)) < .001 ? VolumeLights[40].rgb * visibility :
                   EvaluateVolumeLighting(Camera[0].xyz + ray * t, visibility);
 #endif
     }
@@ -327,7 +327,7 @@ BrickTargets brickPixel(Brick b)
 #if CLASSIFIED_BRICK
             incoming = InterpolateBrickLight(b, f);
 #else
-            incoming = max(T.r, max(T.g, T.b)) < .001 ? VolumeLights[4].xxx *
+            incoming = max(T.r, max(T.g, T.b)) < .001 ? VolumeLights[40].rgb *
                 SampleVdbAmbientVisibility((b.origin + velocity * t + .5) / VdbSize, b.densityDecode.z) : InterpolateBrickLight(b, f);
 #endif
         }

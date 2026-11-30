@@ -6,6 +6,44 @@
 RWTexture3D<float4> CornerLight : register(u0);
 cbuffer BrickDraw : register(b4) { uint ActorVertex; };
 
+#if VDB_DIRECTIONAL_COLUMNS
+Texture3D<float> DirectionalColumn : register(t41);
+struct AxisDepths
+{
+    float3 positive, negative;
+};
+
+AxisDepths LoadAxisDepths(float3 uv, float3 extent, float extinction)
+{
+    uv = clamp(uv, .5 / 8., 1. - .5 / 8.);
+    AxisDepths depths;
+    [unroll] for (uint k = 0; k < 3; ++k)
+    {
+        float scale = 2. * extent[k] * extinction * VdbColumnScale;
+        depths.positive[k] = scale * DirectionalColumn.SampleLevel(LinearClamp, float3(uv.xy, (uv.z + 2*k) / 6.), 0);
+        depths.negative[k] = scale * DirectionalColumn.SampleLevel(LinearClamp, float3(uv.xy, (uv.z + 2*k+1) / 6.), 0);
+    }
+    return depths;
+}
+
+float BakedOpticalDepth(AxisDepths depths, float3 localToLight)
+{
+    float3 d = localToLight * rsqrt(max(dot(localToLight, localToLight), 1e-10));
+    return dot(d*d, select(d >= 0., depths.positive, depths.negative));
+}
+
+float3 SampleDirectionalGi(AxisDepths depths, VolumeVaryings actor)
+{
+    float3 pos = exp(-depths.positive), neg = exp(-depths.negative);
+    float mean = dot(pos + neg, 1./6.);
+    float3 localMoment = (pos - neg) / 6.;
+    float3 moment = actor.axisX * localMoment.x + actor.axisY * localMoment.y +
+                    cross(actor.axisX, actor.axisY) * localMoment.z;
+    return max(0., VolumeLights[40].rgb * mean + VolumeLights[41].rgb * moment.x +
+                   VolumeLights[42].rgb * moment.y + VolumeLights[43].rgb * moment.z);
+}
+#endif
+
 [numthreads(4, 4, 4)]
 void main(uint3 corner : SV_DispatchThreadID)
 {
@@ -44,5 +82,20 @@ void main(uint3 corner : SV_DispatchThreadID)
         float3 uv = .5 + VolumeLocal(actor, world - actor.center) / (2. * actor.extent);
         texel = saturate(uv) * VdbSize;
     }
-    CornerLight[corner] = float4(EvaluateVolumeLighting(world, SampleVdbAmbientVisibility(texel / VdbSize, VdbExtinctionLength(actor.sigma.r, actor.extent))), 0.);
+    float3 uvw = texel / VdbSize;
+    float2 tau = -1.;
+    float3 indirect;
+#if VDB_DIRECTIONAL_COLUMNS
+    AxisDepths depths = LoadAxisDepths(uvw, actor.extent, actor.sigma.r);
+    if (VdbDirectionalDirect)
+    {
+        tau.x = BakedOpticalDepth(depths, VolumeLocal(actor, -VolumeLights[0].xyz));
+        tau.y = BakedOpticalDepth(depths, VolumeLocal(actor, VolumeLights[1].xyz - world));
+    }
+    if (VdbDirectionalGi)
+        indirect = SampleDirectionalGi(depths, actor);
+    else
+#endif
+        indirect = VolumeLights[40].rgb * SampleVdbAmbientVisibility(uvw, VdbExtinctionLength(actor.sigma.r, actor.extent));
+    CornerLight[corner] = float4(indirect + EvaluateVolumeDirectLighting(world, tau), 0.);
 }

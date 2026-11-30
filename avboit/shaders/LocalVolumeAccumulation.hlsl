@@ -118,7 +118,7 @@ void AccumulateVolumeSegment(float2 segment, float sampleFraction, float rayZ, V
         bool lowContribution = max(meanT.r, max(meanT.g, meanT.b)) < .001;
         float3 incoming;
         if (lowContribution && !ReferenceSampling)
-            incoming = VolumeLights[4].xxx;
+            incoming = VolumeLights[40].rgb;
         else
         {
 #if VDB_SHARED_LIGHTING
@@ -148,7 +148,7 @@ void AccumulateVolumeSegment(float2 segment, float sampleFraction, float rayZ, V
         if (textured && VdbAmbientColumnScale > 0.)
         {
             float3 localUV = VolumeLocal(i, world - i.center) / (2. * i.extent) + .5;
-            incoming -= VolumeLights[4].xxx * (1. - SampleVdbAmbientVisibility(localUV, VdbExtinctionLength(i.sigma.r, i.extent)));
+            incoming -= VolumeLights[40].rgb * (1. - SampleVdbAmbientVisibility(localUV, VdbExtinctionLength(i.sigma.r, i.extent)));
         }
 #endif
         i.source *= incoming;

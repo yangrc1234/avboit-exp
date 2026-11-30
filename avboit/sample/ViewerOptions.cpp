@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "sample/ViewerOptions.h"
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -203,6 +204,14 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
             options.initialVolumeExtinction = ReadFloat(arg, value(), 0.f, 128.f);
         else if (arg == "--smoke-frame")
             options.smokeFrame = ReadFloat(arg, value(), 0.f, 1023.f);
+        else if (arg == "--scalar-volume-gi")
+            options.directionalGi = false;
+        else if (arg == "--volume-gi-intensity")
+            options.volumeGiIntensity = ReadFloat(arg, value(), 0.f, .5f);
+        else if (arg == "--vdb-directional-shadow")
+            options.vdbColumns = true;
+        else if (arg == "--vdb-stack")
+            options.vdbStack = ReadInteger(arg, value(), 1, 3);
         else if (arg == "--smoke-sequence")
         {
             options.smokeSequencePath = value();
@@ -332,6 +341,14 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
     if (options.volumeScale != 2 && options.volumeScale != 8)
         throw std::invalid_argument("--volume-scale: expected 2 or 8");
     options.headless |= options.uiCapture || options.benchmarkFrames > 0 || options.vdbMotionPreview;
+    if (options.vdbColumns)
+    {
+        if ((options.vdbMode != VdbMode::Slab && options.vdbMode != VdbMode::Smooth) ||
+            !std::filesystem::is_regular_file(std::filesystem::path(options.smokeSequencePath) / "columns.r8"))
+            throw std::invalid_argument("Use --smoke-sequence with baked columns.r8 and --vdb-mode smooth or slab");
+    }
+    if (options.vdbStack > 1 && (!options.headless || options.stressPreset != 24 || options.smokeSequencePath.empty()))
+        throw std::invalid_argument("--vdb-stack requires a headless stress 24 capture with --smoke-sequence");
     if (!customSlabThreshold && options.vdbBudget != VdbBudget::Standard)
         options.slabMinOcclusion = 1.f - SamplingFor(options.vdbBudget).smoothMaxT;
     options.vfx |= options.behind;
@@ -389,6 +406,10 @@ Scene and materials:
   --volume-upsample-test   Headless static/moving bilateral captures (enables half-res + TAA)
   --volume-ms-octaves 0..3 Additional scattering octaves (default 2; 0: single)
   --volume-extinction N    Initial volume material extinction, 0..128 per world unit
+  --scalar-volume-gi         Use scalar occlusion for indirect light
+  --volume-gi-intensity N    Mean incident volume GI (default 0.035)
+  --vdb-directional-shadow   Replace volume MSM with baked six-direction self-shadow (smooth/slab)
+  --vdb-stack 1..3         Benchmark aligned smoke actors in depth (headless stress 24)
   --grenade-storage N  GPU coverage: 0 dense R8, 1 sparse byte buffer, 2 sparse hardware-filtered atlas
   --grenade-skip       Enable conservative brick empty interval skipping
   --gameplay-grenade  Gameplay binary coverage smoke, unobstructed sphere (scenes 24/25)

@@ -7,7 +7,7 @@
 #endif
 cbuffer VolumeLightConstants : register(b2, VOLUME_LIGHT_SPACE)
 {
-    float4 VolumeLights[40];
+    float4 VolumeLights[44]; // 40..43: world-space incident radiance SH in the [1,x,y,z] basis
 };
 SamplerComparisonState VolumeShadowComparison : register(s4, VOLUME_LIGHT_SPACE);
 Texture2DArray<float> RegularLightDepth : register(t28, VOLUME_LIGHT_SPACE);
@@ -81,9 +81,8 @@ float SampleVolumeShadow(float3 world, uint slice)
 {
     return exp(-SampleVolumeOpticalDepth(world, slice));
 }
-float SampleVolumeLightResponse(float3 world, uint slice, bool multipleScattering)
+float VolumeLightResponse(float tau, bool multipleScattering)
 {
-    float tau = SampleVolumeOpticalDepth(world, slice);
     float response = exp(-tau);
     if (multipleScattering)
     {
@@ -98,6 +97,10 @@ float SampleVolumeLightResponse(float3 world, uint slice, bool multipleScatterin
     }
     // Radiance response may exceed one: this is not visibility/transmittance.
     return response;
+}
+float SampleVolumeLightResponse(float3 world, uint slice, bool multipleScattering)
+{
+    return VolumeLightResponse(SampleVolumeOpticalDepth(world, slice), multipleScattering);
 }
 float SunVolumeLightResponse(float3 world, bool multipleScattering)
 {
@@ -143,15 +146,15 @@ float SampleVdbAmbientVisibility(float3 localUV, float extinctionLength)
 }
 #endif
 
-float3 EvaluateVolumeLighting(float3 world, float ambientVisibility = 1.)
+float3 EvaluateVolumeDirectLighting(float3 world, float2 bakedTau = -1.)
 {
     float sunVisibility = VolumeLights[0].w > 0. ? OpaqueLightVisibility(world, 0) : 0.;
     float3 sun = 0.;
     if (sunVisibility > 0.)
-        sun = VolumeLights[0].www * sunVisibility * SunVolumeLightResponse(world, true);
+        sun = VolumeLights[0].www * sunVisibility * (bakedTau.x >= 0. ? VolumeLightResponse(bakedTau.x, true) : SunVolumeLightResponse(world, true));
 #if defined(ACCUMULATION_AUDIT) && (ACCUMULATION_AUDIT & 128)
     // Exact for the benchmark's zero-intensity spotlight only.
-    return VolumeLights[4].xxx * ambientVisibility + sun / (4. * 3.14159265);
+    return sun / (4. * 3.14159265);
 #endif
     float3 fromLight = world - VolumeLights[1].xyz;
     float distance2 = max(dot(fromLight, fromLight), .01);
@@ -164,9 +167,15 @@ float3 EvaluateVolumeLighting(float3 world, float ambientVisibility = 1.)
     {
         float visibility = OpaqueLightVisibility(world, 1);
         if (visibility > 0.)
-            spot = VolumeLights[3].rgb * strength * visibility * SampleVolumeLightResponse(world, 2, true);
+            spot = VolumeLights[3].rgb * strength * visibility * (bakedTau.y >= 0. ? VolumeLightResponse(bakedTau.y, true) : SampleVolumeLightResponse(world, 2, true));
     }
     // Isotropic phase for all octaves. Source color remains the artistic scattering tint.
-    return VolumeLights[4].xxx * ambientVisibility + (sun + spot) / (4. * 3.14159265);
+    return (sun + spot) / (4. * 3.14159265);
+}
+
+float3 EvaluateVolumeLighting(float3 world, float ambientVisibility = 1.)
+{
+    // With isotropic scattering and scalar visibility only the band-zero mean survives.
+    return VolumeLights[40].rgb * ambientVisibility + EvaluateVolumeDirectLighting(world);
 }
 #endif
