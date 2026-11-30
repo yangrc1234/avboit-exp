@@ -69,7 +69,7 @@ class NativeViewer : public app::IRenderPass
     ImVec2 uiCubic, uiSmoke, uiProfile, uiGlassPanes;
     std::array<ImVec2, 4> uiTabs;
     bool showProfilerWindow = false;
-    ImVec2 uiVdbMode;
+    ImVec2 uiVdbMode, uiDetailedCheapT;
     std::array<ImVec2, 3> uiQualityPresets;
     ImVec2 uiHalfVoxel;
     std::array<ImVec2, 3> uiVdbModeChoices;
@@ -126,6 +126,7 @@ class NativeViewer : public app::IRenderPass
     using VdbMode = avboit::VdbMode;
     avboit::VdbBudget vdbBudget = avboit::VdbBudget::Standard;
     VdbMode vdbMode = VdbMode::Smooth;
+    float detailedCheapMaxT = avboit::SamplingFor(vdbBudget).detailedMaxT;
     float slabMinOcclusion = .30f;
     bool useDefaultVolumeStep = true;
     bool cubicBrickLighting = false;
@@ -416,7 +417,7 @@ class NativeViewer : public app::IRenderPass
                    {towardBins, awayBins, float(unsigned(volumeLutSkip) | (unsigned(volumeReferenceSampling) << 1)), 0.f},
                    {lutIgn && !lutPlane ? lutJitterStrength : 0.f, 0, float(lutPlane), marchCutoff},
                    {vdbMode == VdbMode::Slab ? 1.f - slabMinOcclusion :
-                        vdbMode == VdbMode::Detailed ? sampling.detailedMaxT : sampling.smoothMaxT, sampling.slabCoarseMaxT,
+                        vdbMode == VdbMode::Detailed ? detailedCheapMaxT : sampling.smoothMaxT, sampling.slabCoarseMaxT,
                         float(SmoothClassifiedLighting() && cubicBrickLighting), 0}}};
         camera[13][1] = taaEnabled ? std::fmod(std::max(camera[9][3] - 1.f, 0.f), 64.f) : 0.f;
         if (temporalAA)
@@ -1236,15 +1237,15 @@ class NativeViewer : public app::IRenderPass
     {
         const char *name;
         unsigned zSlices, frostMips;
-        bool cubicFrost, halfVolumes;
+        bool cubicFrost;
         VdbMode mode;
         avboit::VdbBudget sampling;
-        bool cubicLighting, directionalShadow;
+        bool directionalShadow;
     };
     static constexpr QualityPreset qualityPresets[] = {
-        {"Low",    64, 3, false, true,  VdbMode::Slab,   avboit::VdbBudget::Low,      false, true},
-        {"Medium", 128, 3, true, true,  VdbMode::Smooth, avboit::VdbBudget::Standard, false, false},
-        {"High",   128, 5, true, false, VdbMode::Smooth, avboit::VdbBudget::Standard, true,  false},
+        {"Low",     64, 3, false, VdbMode::Slab,     avboit::VdbBudget::Low,      true},
+        {"Medium", 128, 3, true,  VdbMode::Smooth,   avboit::VdbBudget::Standard, false},
+        {"High",   128, 5, true,  VdbMode::Detailed, avboit::VdbBudget::Standard, false},
     };
 
     float PresetRayStep(const QualityPreset &preset) const
@@ -1255,9 +1256,10 @@ class NativeViewer : public app::IRenderPass
     bool MatchesQualityPreset(const QualityPreset &p) const
     {
         return depthBudget == p.zSlices && frostMipCount == p.frostMips && cubic == p.cubicFrost &&
-               lowResolutionVolumes == p.halfVolumes && vdbMode == p.mode && vdbBudget == p.sampling &&
-               cubicBrickLighting == p.cubicLighting && requestColumns == p.directionalShadow &&
+               lowResolutionVolumes && vdbMode == p.mode && vdbBudget == p.sampling &&
+               (p.mode != VdbMode::Smooth || !cubicBrickLighting) && requestColumns == p.directionalShadow &&
                sceneLighting.volumeShadows && std::abs(volumeStepSize - PresetRayStep(p)) < .0001f &&
+               (p.mode != VdbMode::Detailed || std::abs(detailedCheapMaxT - avboit::SamplingFor(p.sampling).detailedMaxT) < .0001f) &&
                (p.mode != VdbMode::Slab || std::abs(slabMinOcclusion - (1.f - avboit::SamplingFor(p.sampling).smoothMaxT)) < .0001f);
     }
 
@@ -1266,14 +1268,15 @@ class NativeViewer : public app::IRenderPass
         depthBudget = p.zSlices;
         frostMipCount = p.frostMips;
         cubic = p.cubicFrost;
-        lowResolutionVolumes = p.halfVolumes;
+        lowResolutionVolumes = true;
         vdbMode = p.mode;
         vdbBudget = p.sampling;
-        cubicBrickLighting = p.cubicLighting;
+        cubicBrickLighting = false;
         requestColumns = p.directionalShadow;
         sceneLighting.volumeShadows = true;
         useDefaultVolumeStep = true;
         volumeStepSize = PresetRayStep(p);
+        detailedCheapMaxT = avboit::SamplingFor(p.sampling).detailedMaxT;
         slabMinOcclusion = 1.f - avboit::SamplingFor(p.sampling).smoothMaxT;
         rebuildRequested = preserveMaterialsOnRebuild = true;
         if (temporalAA) temporalAA->Invalidate();
@@ -1282,6 +1285,7 @@ class NativeViewer : public app::IRenderPass
     void SetVdbMode(const avboit::ViewerOptions &options)
     {
         vdbBudget = options.vdbBudget;
+        detailedCheapMaxT = avboit::SamplingFor(vdbBudget).detailedMaxT;
         vdbMode = options.vdbMode;
         // Actor-march diagnostics use their own shader variants.
         if (options.vdbProxyStencil || options.vdbRayHull || options.stochasticSmokeFilter || options.eightVolumeT)
@@ -1909,10 +1913,21 @@ class NativeViewer : public app::IRenderPass
                                 vdbBudget = avboit::VdbBudget(budget);
                                 const auto sampling = avboit::SamplingFor(vdbBudget);
                                 volumeStepSize = sampling.stepMeters;
+                                detailedCheapMaxT = sampling.detailedMaxT;
                                 slabMinOcclusion = 1.f - sampling.smoothMaxT;
                                 useDefaultVolumeStep = true;
                                 if (temporalAA) temporalAA->Invalidate();
                             }
+                        }
+                        if (vdbMode == VdbMode::Detailed)
+                        {
+                            if (ImGui::SliderFloat("Cheap lighting max T", &detailedCheapMaxT, 0.f, 1.f, "%.2f",
+                                                   ImGuiSliderFlags_AlwaysClamp) && temporalAA)
+                                temporalAA->Invalidate();
+                            uiDetailedCheapT = ImVec2(ImGui::GetItemRectMin().x + ImGui::CalcItemWidth() * .75f, itemCenter().y);
+                            if (ImGui::IsItemHovered())
+                                ImGui::SetTooltip("Bricks with front transmittance at or below this value use one lighting sample. "
+                                                  "Raise it to send more bricks to the cheap draw.");
                         }
                         if (vdbMode == VdbMode::Slab)
                             ImGui::SliderFloat("Min occlusion for cheap shading", &slabMinOcclusion, 0.f, 1.f, "%.2f");

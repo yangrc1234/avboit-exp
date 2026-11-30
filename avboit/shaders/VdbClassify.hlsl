@@ -23,7 +23,7 @@ void main(uint brick : SV_DispatchThreadID)
     bool nearPlane;
     float maxT = BrickVisibility(brick, actor, nearPlane, lo, hi, view);
     if (maxT == 0.) return;
-    bool singleStep = maxT <= Camera[14].x; // Host-selected boundary between the two draws.
+    bool singleStep = !nearPlane && maxT <= Camera[14].x; // Host-selected boundary between the two draws.
     uint slot;
     InterlockedAdd(DrawArgs[singleStep ? 6 : 1], 1, slot);
     BrickList[singleStep ? count - 1 - slot : slot] = uint4(brick | (uint(nearPlane) << 31), entry, 0, 0);

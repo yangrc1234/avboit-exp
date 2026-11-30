@@ -94,6 +94,18 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
                         SmokePlayback().playing || transparency.Gaussian().Output()->getDesc().mipLevels != frostMipCount ||
                         bool(directionalColumns.texture) != NeedColumns())
                         throw std::runtime_error("Quality preset failed to apply or changed VDB playback");
+                    if (index == 2)
+                    {
+                        if (!lowResolutionVolumes || vdbMode != VdbMode::Detailed || detailedCheapMaxT != .50f)
+                            throw std::runtime_error("High must use half-resolution Detailed with a 0.50 cheap threshold");
+                        click(uiDetailedCheapT);
+                        if (detailedCheapMaxT <= .50f || camera[14][0] != detailedCheapMaxT ||
+                            MatchesQualityPreset(qualityPresets[index]))
+                            throw std::runtime_error("Detailed threshold did not update brick classification");
+                        click(uiQualityPresets[index]);
+                        if (detailedCheapMaxT != .50f)
+                            throw std::runtime_error("High did not restore the Detailed threshold");
+                    }
                 }
                 click(uiCubic);
                 for (const auto &p : qualityPresets)

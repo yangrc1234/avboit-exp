@@ -13,7 +13,7 @@
 | **Detailed** | T 高于 0.50 时逐步计算光照，低透射部分在交段内取一次抖动光照样本。适合检查细小的阴影变化。 |
 | **View-plane slab**（实验） | 遮挡充分的相邻 brick 合并为视平面网格。**Min occlusion for cheap shading** 默认 0.30；降低它会扩大网格着色的范围。 |
 
-**Quality** 页顶部的 Low / Medium / High 同时设置 AVBOIT 深度层数、磨砂滤波和局部体积画质。Low 用半分辨率 slab 和 10 cm 步长，支持时以六方向数据近似烟雾自阴影。Medium 用半分辨率 Smooth 和 5 cm 步长，High 切到全分辨率 Smooth 和 bicubic 光照重建。两档都使用体积 MSM。单独调参后会显示 Custom。
+**Quality** 页顶部的 Low / Medium / High 同时设置 AVBOIT 深度层数、磨砂滤波和局部体积画质。Low 用半分辨率 slab 和 10 cm 步长，支持时以六方向数据近似烟雾自阴影。Medium 用半分辨率 Smooth 和 5 cm 步长，High 用半分辨率 Detailed 和 5 cm 步长。两档都使用体积 MSM。单独调参后会显示 Custom。
 
 Smooth 和 slab 的光照缓存可使用同一份六方向数据计算间接光。场景提供一阶世界空间 RGB SH，六个轴向的入射光分别乘上该方向的透射率，然后取平均。烘焙存的是密度柱积分，运行时按当前消光与轴向尺寸还原光学厚度。**Actors → Directional occlusion for SH GI** 控制间接光，六方向直接光自阴影可独立切换。缺少六方向数据时使用标量环境遮挡。
 
@@ -25,7 +25,7 @@ Smooth 和 slab 的光照缓存可使用同一份六方向数据计算间接光�
 | Low | 10 cm | 0.90 | 0.80 | 0.45 |
 | Minimum | 20 cm | 0.98 | 0.95 | 0.85 |
 
-命令行用 `--vdb-budget standard|low|minimum`。选完档仍可手调 Ray step 和 slab 的 Min occlusion。切换采样预设会恢复该档的数值。离线对照可追加 `--vdb-motion-preview`，在当前工作目录的 `motion-preview/` 导出同一段两秒动画和相机运动的 48 帧 RGB 图像。
+命令行用 `--vdb-budget standard|low|minimum`。选完档仍可手调 Ray step 和 slab 的 Min occlusion。Detailed 的 **Cheap lighting max T** 可在 0–1 间实时调整；值越大，越多 brick 使用单次光照。取 0 时仅保留零透射剔除，取 1 时除跨近裁面的 brick 外，其余可见 brick 都使用单次光照。切换采样预设会恢复该档的数值。离线对照可追加 `--vdb-motion-preview`，在当前工作目录的 `motion-preview/` 导出同一段两秒动画和相机运动的 48 帧 RGB 图像。
 
 三者都使用 Q4 三线性密度。Smooth 的 **Advanced lighting → View-space bicubic lighting** 可以在视图 XY 上用四次硬件三线性采样重建光照。128³ 体积的 33³ RGBA16F 角点缓存约 281 KiB。
 
