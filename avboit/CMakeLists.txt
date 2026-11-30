@@ -53,7 +53,18 @@ add_custom_target(avboit_textures
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets/textures/smoke-sequence"
         "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/smoke-sequence")
-add_dependencies(avboit_viewer avboit_textures)
+# Extract the LFS payload once, then repeat only when the packed asset changes.
+set(plume_archive "${CMAKE_SOURCE_DIR}/assets/textures/jangafx-smoke-q4.zip")
+set(plume_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/jangafx-smoke")
+add_custom_command(OUTPUT "${plume_dir}/.unpacked"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${plume_dir}"
+    COMMAND ${CMAKE_COMMAND} -E chdir "${plume_dir}" ${CMAKE_COMMAND} -E tar xf "${plume_archive}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${plume_dir}/.unpacked"
+    DEPENDS "${plume_archive}"
+    COMMENT "Unpacking JangaFX smoke (Git LFS)"
+    VERBATIM)
+add_custom_target(avboit_jangafx_asset DEPENDS "${plume_dir}/.unpacked")
+add_dependencies(avboit_viewer avboit_textures avboit_jangafx_asset)
 
 
 target_include_directories(avboit_viewer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

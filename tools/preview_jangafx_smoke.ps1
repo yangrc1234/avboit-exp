@@ -9,11 +9,14 @@ param(
 )
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $grid = switch ($VoxelCm) { 5 { 64 }; 10 { 34 }; 25 { 14 }; default { 128 } }
+$bundled = Join-Path $projectRoot "bin/textures/jangafx-smoke/sequence$grid-4bit"
+$hasBundled = Test-Path -LiteralPath (Join-Path $bundled 'sequence.txt')
 if (!$PSBoundParameters.ContainsKey('Precision')) {
-    $Precision = if (Test-Path -LiteralPath (Join-Path $projectRoot "build/jangafx-smoke/sequence$grid-4bit/sequence.txt")) { '4bit' } else { 'half' }
+    $Precision = if ($hasBundled -or (Test-Path -LiteralPath (Join-Path $projectRoot "build/jangafx-smoke/sequence$grid-4bit/sequence.txt"))) { '4bit' } else { 'half' }
 }
 $sequenceFolder = "sequence$grid" + $(if ($Precision -eq '4bit') { '-4bit' } else { '' })
 $sequencePath = Join-Path $projectRoot "build/jangafx-smoke/$sequenceFolder"
+if ($Precision -eq '4bit' -and $hasBundled) { $sequencePath = $bundled }
 $viewerPath = Join-Path $projectRoot 'bin/avboit_viewer.exe'
 if (!(Test-Path -LiteralPath (Join-Path $sequencePath 'sequence.txt'))) {
     throw 'Import the JangaFX sequence first; see docs/BAKED_SMOKE.zh-CN.md.'

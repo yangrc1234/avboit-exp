@@ -1452,7 +1452,11 @@ class NativeViewer : public app::IRenderPass
     }
     std::filesystem::path JangaFxSequence() const
     {
-        const auto root = app::GetDirectoryWithExecutable().parent_path() / "build/jangafx-smoke";
+        const auto executableDir = app::GetDirectoryWithExecutable();
+        const auto bundled = executableDir / "textures/jangafx-smoke/sequence128-4bit";
+        if (std::filesystem::exists(bundled / "sequence.txt"))
+            return bundled;
+        const auto root = executableDir.parent_path() / "build/jangafx-smoke";
         const auto quantized = root / "sequence128-4bit";
         if (std::filesystem::exists(quantized / "sequence.txt") || !std::filesystem::exists(root / "sequence128/sequence.txt"))
             return quantized;

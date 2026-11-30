@@ -74,6 +74,10 @@ The cropped/resampled density and derived vertical light integral retain CC BY 4
 See [source, hash and conversion](assets/textures/README.md). The optional offline
 converter uses the MIT `openvdb@0.5.1` JavaScript package; its code is not vendored.
 
+## JangaFX animated smoke
+
+`assets/textures/jangafx-smoke-q4.zip` contains the full 166-frame density sequence from JangaFX’s **High-Res Smoke Plume**, resampled to 128³ and 64³ sparse Q4 bricks with derived occlusion. The archive includes the original CC0 license. [JangaFX free VDBs](https://jangafx.com/software/embergen/download/free-vdb-animations) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+
 ## Moment quantization
 
 `avboit/shaders/VolumeMomentEncoding.hlsli` adapts the four-power-moment

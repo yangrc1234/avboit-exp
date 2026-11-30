@@ -218,6 +218,8 @@ Noise 使用 ALL cache 和 resumable bake；该版本的分阶段 bake 曾生成
 实测包含编号 0–165 的 166 个 VDB（官网标注 167 帧）。simulation_time 从 4.75 秒开始，
 相邻帧相差 1/60 秒，因此按 60 FPS 播放，不宣称无缝循环，也不是从点燃开始的烟雾弹。
 
+仓库通过 Git LFS 提供完整 166 帧的 128³ 和 64³ Q4 序列、环境遮挡和六方向柱积分。构建后可直接播放。原始 VDB 的第 0、80、165 帧在 y=510 仍有可见密度，y=511 已经为空，顶部平切在作者导出的密度场里就存在。以下命令用于从原始 VDB 重新制作资产。
+
 **Local import.** With Python and Node.js 22.12+ installed, extract the archive under `build/jangafx-smoke/source` and run the commands below from the repository root.
 
 **本地导入。** 安装 Node.js 22.12+ 和 Python，从仓库根目录运行。将压缩包解到 `build/jangafx-smoke/source`，让 `Smoke_Plume_01` 子目录直接包含 VDB 帧。下面生成场景菜单默认读取的 128³ Q4 动画及其六方向遮挡数据。
@@ -265,7 +267,7 @@ python tools/bake_directional_columns.py build/jangafx-smoke/sequence128-4bit
 
 ### 从场景菜单打开 JangaFX
 
-`Scene preset → JangaFX / animated VDB smoke` 直接创建绑定动画资产的烟雾 Actor，自动播放并循环。读取 exe 所在目录上一级的 `build/jangafx-smoke/sequence128-4bit`，仅安装 FP16 时读取同级的 `sequence128`，需要先完成资产导入；不会自动下载或用测试资产替代。
+`Scene preset → JangaFX / animated VDB smoke` 创建并播放动画 actor。默认读取 exe 旁的 `textures/jangafx-smoke/sequence128-4bit`。自行转换的序列也可通过 `--smoke-sequence` 指定。
 
 在 **Actors** 选择 `JangaFX animated VDB`，可以调整 Play、Loop、Restart、Frame 和材质消光。VDB 动画是 Actor 的资产与播放状态，Scene 页不再提供切换普通烟雾/VDB 的开关。当前渲染器仍只绑定一份 VDB 序列资源，尚不支持多个独立动画资产同时播放。
 

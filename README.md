@@ -100,7 +100,7 @@ python tools/fetch_sponza.py
 No rebuild is needed; you can also select **Background → Sponza** in ImGui after
 downloading. Sponza's separate license is listed in [third-party notices](THIRD_PARTY_NOTICES.md).
 
-**Optional JangaFX smoke.** The clone omits the animated VDB asset. Download **High-Res Smoke Plume** (CC0) from [JangaFX](https://jangafx.com/software/embergen/download/free-vdb-animations), follow the [local import steps](docs/BAKED_SMOKE.zh-CN.md#jangafx-import), then select **Scene → JangaFX / animated VDB smoke**.
+**Animated smoke.** Install Git LFS and run `git lfs pull` in the clone before building. The build unpacks both Q4 resolutions. Select **Scene → JangaFX / animated VDB smoke** to play the sequence. The density comes from JangaFX’s **High-Res Smoke Plume** (CC0). [Original VDBs](https://jangafx.com/software/embergen/download/free-vdb-animations) · [Asset and conversion notes](docs/BAKED_SMOKE.zh-CN.md#jangafx-import)
 
 Use **Background** and **Scene preset** in ImGui to change scenes. WASD/QE moves,
 right mouse looks, Home resets, B changes reconstruction, G toggles frost, V

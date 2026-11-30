@@ -62,6 +62,15 @@ def main():
             and len(relative.parts) > 1
         ):
             errors.append("Generated or unused directory: " + relative.as_posix())
+        if relative.as_posix() == "assets/textures/jangafx-smoke-q4.zip":
+            # Only a Git LFS pointer may enter Git history for this published asset.
+            pointer = subprocess.check_output(["git", "show", ":" + relative.as_posix()], cwd=ROOT)
+            if not re.fullmatch(
+                rb"version https://git-lfs.github.com/spec/v1\noid sha256:[0-9a-f]{64}\nsize [0-9]+\n",
+                pointer,
+            ):
+                errors.append("Expected an indexed Git LFS pointer: " + relative.as_posix())
+            continue
         if path.suffix.lower() in {".exe", ".dll", ".pdb", ".obj", ".glb", ".zip", ".ppm", ".raw"}:
             errors.append("Binary/model/capture should not be committed: " + relative.as_posix())
         if path.stat().st_size > 5 * 1024 * 1024:
