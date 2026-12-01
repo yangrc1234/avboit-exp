@@ -265,13 +265,11 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     }
     auto stableTargets = [&]()
     {
-        return std::vector<nvrhi::TextureHandle>{transparency.Interface().FrostSigma(),
-                                                 transparency.Interface().Offset(),
-                                                 transparency.Interface().HardwareDepth(),
-                                                 transparency.Gaussian().Output(),
-                                                 transparency.Composition().Output(),
-                                                 transparency.Composition().Temporary(),
-                                                 transparency.Distortion().Output()};
+        return std::vector<nvrhi::TextureHandle>{
+            transparency.Interface().FrostSigma(),    transparency.Interface().Offset(),
+            transparency.Interface().HardwareDepth(), transparency.Gaussian().Output(),
+            transparency.Composition().Output(),      transparency.Composition().Temporary(),
+            transparency.Distortion().Output()};
     };
     const auto targetsBeforeVolumeChange = stableTargets();
     const bool originalFixed = fixedDepth;
@@ -403,7 +401,7 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     TestMaterialEdits(framebuffer);
     SelectActor(0);
     pump();
-    if (selectedActor != 0 || selectedMaterial != int(objectMaterials[0]))
+    if (selectedActor != 0 || selectedMaterial != int(actors.front().material))
         throw std::runtime_error("Actor selection did not open its material");
     // Exercise the overlay with real ImGui input events, including an Escape
     // rollback. Render updates run between every event, as during an actual drag.
@@ -453,7 +451,7 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     actorGizmo.Reset();
     pump();
     bool originalAccum = halfAccumulation;
-    auto materialIndex = objectMaterials.front();
+    auto materialIndex = actors.front().material;
     auto originalMaterial = materials.entries[materialIndex];
     materials.entries[materialIndex].gain = .37f;
     materials.entries[materialIndex].inheritOptics = false;

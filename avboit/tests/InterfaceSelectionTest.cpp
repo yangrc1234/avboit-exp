@@ -68,7 +68,8 @@ int main()
     for (unsigned i = 0; i < 4; ++i)
         materials.entries[i].orderedLayer = (i % 2 == 0) ? 1 : 0;
     std::vector<GeometryDraw> sections = {{0, 0}, {1, 2}, {1, 3}, {0, 1}};
-    auto checkOrder = [&](float z0, float z1, unsigned firstActor) {
+    auto checkOrder = [&](float z0, float z1, unsigned firstActor)
+    {
         SortOrderedSections(sections, materials, [&](unsigned actor) { return actor == 0 ? z0 : z1; });
         for (unsigned i = 0; i < 4; ++i)
         {

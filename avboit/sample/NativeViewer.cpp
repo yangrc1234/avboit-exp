@@ -290,7 +290,7 @@ class NativeViewer : public app::IRenderPass
     bool normalSphere = false;
     avboit::MaterialTable materials;
     nvrhi::BufferHandle materialBuffer;
-    std::vector<unsigned> objectFirstRecords, objectMaterials, sectionFirstRecords;
+    std::vector<unsigned> objectFirstRecords, sectionFirstRecords;
     std::vector<F4> uploadedMaterials;
     int selectedMaterial = 0, selectedActor = -1;
 #include "sample/ActorEditor.inl"
@@ -331,7 +331,8 @@ class NativeViewer : public app::IRenderPass
         float theta = 0;
         for (unsigned object = 0; object < objectCount; ++object)
             for (unsigned slot = 0; slot < actors[object].materialCount; ++slot)
-                theta = std::max(theta, materials.Resolve(actors[object].material + slot, MaterialDefaults()).FrostTheta());
+                theta =
+                    std::max(theta, materials.Resolve(actors[object].material + slot, MaterialDefaults()).FrostTheta());
         auto flatDepth = [&](unsigned materialIndex)
         {
             auto m = materials.Resolve(materialIndex, MaterialDefaults());
@@ -351,7 +352,8 @@ class NativeViewer : public app::IRenderPass
                 for (unsigned slot = 0; slot < actors[object].materialCount; ++slot)
                 {
                     unsigned index = actors[object].material + slot;
-                    const float offset = flatDepth(index) > 0 ? 1.f : materials.Resolve(index, MaterialDefaults()).OitCameraOffsetBins();
+                    const float offset =
+                        flatDepth(index) > 0 ? 1.f : materials.Resolve(index, MaterialDefaults()).OitCameraOffsetBins();
                     towardBins = std::max(towardBins, std::ceil(offset));
                     awayBins = std::max(awayBins, std::ceil(-offset));
                 }
@@ -476,9 +478,11 @@ class NativeViewer : public app::IRenderPass
             interfaceDraws.erase(std::remove_if(interfaceDraws.begin(), interfaceDraws.end(), disabled),
                                  interfaceDraws.end());
             orderedDraws.clear();
-            auto ordered = [&](const avboit::GeometryDraw &d) { return materials.entries[d.material].orderedLayer >= 0; };
+            auto ordered = [&](const avboit::GeometryDraw &d)
+            { return materials.entries[d.material].orderedLayer >= 0; };
             std::copy_if(geometryDraws.begin(), geometryDraws.end(), std::back_inserter(orderedDraws), ordered);
-            geometryDraws.erase(std::remove_if(geometryDraws.begin(), geometryDraws.end(), ordered), geometryDraws.end());
+            geometryDraws.erase(std::remove_if(geometryDraws.begin(), geometryDraws.end(), ordered),
+                                geometryDraws.end());
             interfaceSelectionDirty = false;
             interfaceFrostEnabled = useFrost;
         }
@@ -554,13 +558,12 @@ class NativeViewer : public app::IRenderPass
                     ++objectMip;
                 // Mark special-surface kinds without expanding their screen bounds.
                 lo[3] = float(((support || material.value.ScalarExtinction()) ? 0u : 1u) | (hasFrost ? 2u : 0u) |
-                                                     ((!hasFrost && displacement > 0) ? 4u : 0u) | (objectMip << 3));
+                              ((!hasFrost && displacement > 0) ? 4u : 0u) | (objectMip << 3));
                 hi[3] = material.value.orderedLayer >= 0 ? -1.f : flatDepth(index);
             }
         }
-        avboit::SortOrderedSections(orderedDraws, materials, [&](unsigned actor) {
-            return .5f * (projected[3 + actor * 2][2] + projected[4 + actor * 2][2]);
-        });
+        avboit::SortOrderedSections(orderedDraws, materials, [&](unsigned actor)
+                                    { return .5f * (projected[3 + actor * 2][2] + projected[4 + actor * 2][2]); });
         commands->writeBuffer(cameraBuffer, camera.data(), sizeof(camera));
         commands->writeBuffer(boundsBuffer, projected.data(), projected.size() * 16);
     }
@@ -1933,11 +1936,11 @@ class NativeViewer : public app::IRenderPass
                 const auto previousMaterials = rebuildFixtureActors ? materials : avboit::MaterialTable{};
                 const int previousSelection = selectedActor;
                 const unsigned previousSection = previousSelection >= 0 && actors[previousSelection].materialCount > 1
-                                                     ? unsigned(selectedMaterial) - actors[previousSelection].material : 0;
+                                                     ? unsigned(selectedMaterial) - actors[previousSelection].material
+                                                     : 0;
                 vertices.clear();
                 bounds.clear();
                 objectFirstRecords.clear();
-                objectMaterials.clear();
                 uploadedMaterials.clear();
                 fixtureMotions.clear();
                 objectCount = opaqueVertices = transparentVertices = 0;
@@ -2094,7 +2097,8 @@ class NativeViewer : public app::IRenderPass
                     else
                         objectFirstRecords.push_back(first);
                     if (stressPreset == 34 || stressPreset == 35)
-                        avboit::AppendFoldedMagazine(vertices, center, stressPreset == 35 ? 30.f : 15.f + float(pair) * 30.f, layer == 1);
+                        avboit::AppendFoldedMagazine(vertices, center,
+                                                     stressPreset == 35 ? 30.f : 15.f + float(pair) * 30.f, layer == 1);
                     else if (stressPreset == 32)
                         avboit::AppendLayeredCube(vertices, center, float(pair) * 30.f, layer == 1);
                     else
@@ -2226,7 +2230,6 @@ class NativeViewer : public app::IRenderPass
             unsigned first = objectFirstRecords[object];
             unsigned end = object + 1 < objectFirstRecords.size() ? objectFirstRecords[object + 1]
                                                                   : (opaqueVertices + transparentVertices) * 4;
-            objectMaterials.push_back(unsigned(vertices[first + 1][3]));
             // Material import has consumed record 2.w (roughness). Reuse the
             // otherwise unread vertex lane for actor identity, including shuffles.
             for (unsigned vertex = first; vertex < end; vertex += 4)
@@ -2298,7 +2301,8 @@ class NativeViewer : public app::IRenderPass
                     material.cameraOffsetBins = 0;
                     float t = outer ? .14f : .08f;
                     material.transmission = {t, t, t, outer ? .55f : 0.f};
-                    if (outer) continue; // Both sections share the actor-local pattern coordinates.
+                    if (outer)
+                        continue; // Both sections share the actor-local pattern coordinates.
                 }
                 for (unsigned v = actor.firstRecord; v < actor.endRecord; v += 4)
                     for (unsigned c = 0; c < 3; ++c)
@@ -2324,20 +2328,22 @@ class NativeViewer : public app::IRenderPass
                 selectedMaterial = int(i);
                 break;
             }
-        if (!objectMaterials.empty())
+        if (objectCount > 0)
         {
             unsigned initialActor = stressPreset == 35 ? 1u : stressPreset == 26 || stressPreset == 32 ? 1u : 0u;
-            for (unsigned actor = 0; actor < objectMaterials.size(); ++actor)
-                if (stressPreset != 35 && materials.entries[objectMaterials[actor]].kind >= 5)
+            for (unsigned actor = 0; actor < objectCount; ++actor)
+                if (stressPreset != 35 && materials.entries[actors[actor].material].kind >= 5)
                 {
                     initialActor = actor;
                     break;
                 }
             SelectActor(initialActor);
-            if (stressPreset == 35) ++selectedMaterial; // Open the frost shell section.
+            if (stressPreset == 35)
+                ++selectedMaterial; // Open the frost shell section.
         }
         vertexBuffer = Buffer(unsigned(vertices.size() * 16), nvrhi::Format::RGBA32_FLOAT, false, "Scene vertices");
-        boundsBuffer = Buffer(unsigned((bounds.size() + 2 * sectionFirstRecords.size()) * 16), nvrhi::Format::RGBA32_FLOAT, false, "Scene bounds");
+        boundsBuffer = Buffer(unsigned((bounds.size() + 2 * sectionFirstRecords.size()) * 16),
+                              nvrhi::Format::RGBA32_FLOAT, false, "Scene bounds");
         interfaceIndexBuffer = device->createBuffer(nvrhi::BufferDesc()
                                                         .setByteSize(std::max(4u, transparentVertices * 4))
                                                         .setIsIndexBuffer(true)

@@ -45,7 +45,7 @@ class OitResolve
   public:
     void Create(nvrhi::IDevice *device, const OitResolveInputs &inputs);
     void RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws,
-                                    const std::vector<GeometryDraw> &orderedDraws, unsigned activeBrickCount,
+                            const std::vector<GeometryDraw> &orderedDraws, unsigned activeBrickCount,
                             const AccumulationTiming &timing = {}) const;
     void RecordResolve(nvrhi::ICommandList *commands, bool poison = false) const;
     nvrhi::ITexture *MarchCounters() const { return m_lowTargets[0] ? m_lowTargets[0].Get() : m_numerator.Get(); }

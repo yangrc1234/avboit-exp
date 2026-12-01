@@ -386,7 +386,7 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
             commands->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0));
     }
     bool firstClassify = true;
-    auto drawPass = [&](bool low, bool orderedOnly = false)
+    auto drawPass = [&](bool low)
     {
         const auto &pass = low ? m_lowAccumulation : m_accumulation;
         nvrhi::GraphicsState state;
@@ -436,20 +436,6 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
             commands->setGraphicsState(state);
             commands->setEnableAutomaticBarriers(true);
         };
-        if (orderedOnly)
-        {
-            AVBOIT_GPU_SCOPE(commands, "Ordered surface accumulation");
-            for (const auto &draw : orderedDraws)
-            {
-                state.pipeline = m_orderedPipelines.at(draw.material);
-                if (!state.pipeline) continue; // Volume-only diagnostic view.
-                bindDraw();
-                if (m_proxyMark || m_brickMarch)
-                    commands->setPushConstants(&draw.firstVertex, sizeof(draw.firstVertex));
-                commands->drawIndexed(nvrhi::DrawArguments().setStartIndexLocation(draw.firstIndex).setVertexCount(draw.indexCount));
-            }
-            return;
-        }
         // Seed the cleared targets with one VDB. Additional actors use additive OM
         // blending, including overlapping volumes. No packed UAV loads are needed.
         const GeometryDraw *computed = nullptr;
@@ -564,6 +550,21 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
             commands->drawIndexed(
                 nvrhi::DrawArguments().setStartIndexLocation(draw.firstIndex).setVertexCount(draw.indexCount));
         }
+        if (!low && !m_marchHeatmap && !orderedDraws.empty())
+        {
+            AVBOIT_GPU_SCOPE(commands, "Ordered surface accumulation");
+            for (const auto &draw : orderedDraws)
+            {
+                state.pipeline = m_orderedPipelines.at(draw.material);
+                if (!state.pipeline)
+                    continue; // Volume-only diagnostic view.
+                bindDraw();
+                if (m_proxyMark || m_brickMarch)
+                    commands->setPushConstants(&draw.firstVertex, sizeof(draw.firstVertex));
+                commands->drawIndexed(
+                    nvrhi::DrawArguments().setStartIndexLocation(draw.firstIndex).setVertexCount(draw.indexCount));
+            }
+        }
     };
     bool hasLow = false;
     for (const auto &draw : draws)
@@ -589,8 +590,6 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
     {
         AVBOIT_GPU_SCOPE(commands, "Full-resolution accumulation", timing.fullResolution);
         drawPass(false);
-        if (!orderedDraws.empty() && !m_marchHeatmap)
-            drawPass(false, true);
     }
     if (firstClassify && timing.classify)
     {

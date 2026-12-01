@@ -65,6 +65,13 @@ builds weighted numerator `N`, denominator `A`, exact-fragment optical depth
 `totalTau`, and the subset `BackN` geometrically behind the selected interface.
 Glass surface lighting is a separate fixture shading contribution.
 
+Ordered surface sections skip extinction splatting and read scene transmittance at their geometric depth.
+After volume upsampling and regular full-resolution accumulation, actors draw back to front and each
+actor draws its sections in authored order. An RGB-zero lookup suppresses the section in both the
+interface and accumulation passes. The section contributes RGB optical depth and premultiplied radiance.
+Destination blending of existing N, A and BackN uses one alpha for all channels. Stress case 35
+compares this path with regular AVBOIT, foreground smoke and a single tinted frost pane.
+
 Linear splatting splits optical depth between adjacent Z slices. XY comes from
 the low-resolution rasterizer; LUT reads filter in XYZ. This follows the
 [presentation's linear-splat description, slides 64–65](https://advances.realtimerendering.com/s2025/content/AVBOIT_SIG2025_MDROBOT-final.pdf#page=64),

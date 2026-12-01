@@ -91,8 +91,6 @@ void BuildSceneActors(unsigned emissiveFirst, unsigned emissiveEnd)
         }
         for (unsigned c = 0; c < 3; ++c)
             a.position[c] = a.homePosition[c] = (a.lower[c] + a.upper[c]) * .5f;
-        if (type == Type::Transparent)
-            objectMaterials[index] = a.material;
         if (type == Type::Opaque)
             opaqueActors.push_back(unsigned(actors.size()));
         actors.push_back(a);
@@ -554,8 +552,8 @@ void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const
         {
             const auto &old = previous[j];
             const bool mesh = a.endRecord > a.firstRecord;
-            if (remap[j] >= 0 || old.type != a.type || old.materialCount != a.materialCount || old.homePosition != a.homePosition ||
-                old.endRecord - old.firstRecord != a.endRecord - a.firstRecord ||
+            if (remap[j] >= 0 || old.type != a.type || old.materialCount != a.materialCount ||
+                old.homePosition != a.homePosition || old.endRecord - old.firstRecord != a.endRecord - a.firstRecord ||
                 (mesh && oldMaterials.entries[old.material].kind != materials.entries[a.material].kind))
                 continue;
             remap[j] = int(i);
@@ -566,7 +564,8 @@ void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const
             a.animate = old.animate;
             a.vdb = old.vdb;
             if (mesh)
-                std::copy_n(oldMaterials.entries.begin() + old.material, a.materialCount, materials.entries.begin() + a.material);
+                std::copy_n(oldMaterials.entries.begin() + old.material, a.materialCount,
+                            materials.entries.begin() + a.material);
             ApplyActorTransform(i);
             break;
         }
@@ -736,7 +735,8 @@ void DrawActorEditor()
     {
         if (a.materialCount > 1)
         {
-            auto sectionLabel = [&](unsigned slot) {
+            auto sectionLabel = [&](unsigned slot)
+            {
                 const auto pattern = materials.entries[a.material + slot].surfacePattern;
                 return std::to_string(slot) + (pattern == 1 ? " / Noise shell" : pattern == 2 ? " / Striped core" : "");
             };

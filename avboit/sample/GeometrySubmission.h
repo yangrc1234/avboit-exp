@@ -20,8 +20,10 @@ struct GeometrySubmission
 template <typename ActorDepth>
 void SortOrderedSections(std::vector<GeometryDraw> &draws, const MaterialTable &materials, ActorDepth depth)
 {
-    auto key = [&](const GeometryDraw &draw) {
-        return std::make_tuple(-depth(draw.actor), draw.actor, materials.entries[draw.material].orderedLayer, draw.material);
+    auto key = [&](const GeometryDraw &draw)
+    {
+        return std::make_tuple(-depth(draw.actor), draw.actor, materials.entries[draw.material].orderedLayer,
+                               draw.material);
     };
     std::sort(draws.begin(), draws.end(), [&](const auto &a, const auto &b) { return key(a) < key(b); });
 }
