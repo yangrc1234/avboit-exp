@@ -21,12 +21,7 @@ tangent-frame refraction solve. Sphere and sharp-glass shading are unchanged.
 
 ## OpenVDB smoke volume
 
-`smoke-sequence/` is an original Blender Mantaflow smoke probe generated for
-this MIT-licensed project with `tools/bake_smoke_vdb.py` (48 cubed, 32 frames,
-all 32 frames). It stores density only, converted from Blender Z-up to viewer Y-up.
-It does not contain third-party JangaFX assets. The four-bit brick encoder is
-`tools/pack_smoke_bricks.py`; input is a cubic X-fastest float32 density array.
-Reproduce with `tools/prepare_smoke_sequence.py`. This animated probe is not a final-quality or seamless-loop asset.
+`smoke-probe.avol` is an original 32-frame Blender Mantaflow probe licensed under MIT. `jangafx-plume.avol` contains the JangaFX CC0 plume and two density LODs. [Import and playback](../../docs/BAKED_SMOKE.zh-CN.md) · [JangaFX license](../../licenses/JangaFX-CC0.txt)
 
 `smoke-volume.dds` is converted from the OpenVDB project's official `smoke.vdb`
 sample, distributed by the Academy Software Foundation / OpenVDB contributors.
@@ -40,12 +35,6 @@ sample, distributed by the Academy Software Foundation / OpenVDB contributors.
 - Changes: crop to the sample ROI, area-resample to 64x128x64, store original
   density in R and a computed +Y density integral in G, linear RG16F, one mip.
   Runtime scales the integral by world height and extinction for a fixed top light.
-
-The 2 MiB DDS is bundled; the VDB and JavaScript decoder are not runtime dependencies.
-To reproduce: obtain the VDB and the MIT `openvdb@0.5.1` JavaScript reader, then run
-`python tools/prepare_smoke_volume.py smoke.vdb --reader PATH/TO/openvdb/index.js`.
-Requires Node.js, NumPy and Pillow. The original ROI, not the enormous inactive
-file bounding box, defines the converted volume.
 
 ## Smoke detail noise
 

@@ -11,7 +11,7 @@ Texture3D<float> GameplaySmokeMask : register(t34);
 #ifndef SMOKE_MODE
 #define SMOKE_MODE 0
 #endif
-#define SPECIALIZED_VDB (SMOKE_MODE == 2 || SMOKE_MODE == 4)
+#define SPECIALIZED_VDB (SMOKE_MODE == 4)
 #if SPECIALIZED_VDB
 cbuffer VdbSamplingConstants : register(b3)
 {
@@ -56,8 +56,6 @@ uint SmokeStorageKind()
 {
 #if SMOKE_MODE == 1
     return 0; // Static DDS.
-#elif SMOKE_MODE == 2
-    return 3; // FP16 bricks.
 #elif SMOKE_MODE == 4
     return 1; // Quantized bricks.
 #elif SMOKE_MODE >= 6
@@ -66,20 +64,8 @@ uint SmokeStorageKind()
     return SmokeBricks[0];
 #endif
 }
-bool UsesFp16Density()
+float LoadSmokeVoxel(uint record, uint voxel)
 {
-#if SMOKE_MODE == 2
-    return true;
-#elif SMOKE_MODE == 4
-    return false;
-#else
-    return SmokeBricks[0] >= 3;
-#endif
-}
-float LoadSmokeVoxel(uint record, uint voxel, bool fp16Density)
-{
-    if (fp16Density)
-        return f16tof32((SmokeBricks[record + voxel / 2] >> ((voxel & 1) * 16)) & 65535);
     return float((SmokeBricks[record + 1 + voxel / 8] >> ((voxel % 8) * 4)) & 15u);
 }
 float SampleSmokeFrame(uint index, uint localVoxel, float3 f, float3 filterRandom)
@@ -87,30 +73,27 @@ float SampleSmokeFrame(uint index, uint localVoxel, float3 f, float3 filterRando
     uint entry = VdbEntry(index);
     if (entry == 0)
         return 0.;
-    bool fp16Density = UsesFp16Density();
 #if SPECIALIZED_VDB
     uint payload = VdbPayloadOffset;
 #else
     uint payload = SmokeBricks[5];
 #endif
-    uint record = payload + (entry - 1) * (fp16Density ? 64 : 17);
+    uint record = payload + (entry - 1) * 17;
     float value = 0.;
 #if SMOKE_STOCHASTIC
     {
         uint3 corner = uint3(filterRandom < f);
-        value = LoadSmokeVoxel(record, localVoxel + corner.x + 5 * corner.y + 25 * corner.z, fp16Density);
+        value = LoadSmokeVoxel(record, localVoxel + corner.x + 5 * corner.y + 25 * corner.z);
     }
 #else
     {
         [unroll] for (uint z = 0; z < 2; ++z)[unroll] for (uint y = 0; y < 2; ++y)[unroll] for (uint x = 0; x < 2; ++x)
         {
             float3 w = lerp(1. - f, f, float3(x, y, z));
-            value += w.x * w.y * w.z * LoadSmokeVoxel(record, localVoxel + x + 5 * y + 25 * z, fp16Density);
+            value += w.x * w.y * w.z * LoadSmokeVoxel(record, localVoxel + x + 5 * y + 25 * z);
         }
     }
 #endif
-    if (fp16Density)
-        return value;
     // The interpolation border shares this brick's affine quantization range.
     uint packedRange = SmokeBricks[record];
     return lerp(f16tof32(packedRange & 65535), f16tof32(packedRange >> 16), value * (1. / 15.));

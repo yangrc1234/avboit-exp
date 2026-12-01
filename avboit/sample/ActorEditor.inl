@@ -44,7 +44,7 @@ void BuildSceneActors(unsigned emissiveFirst, unsigned emissiveEnd)
         if (kind == 6 && bakedSmoke && !gameplayGrenade)
         {
             a.vdb = initialSmokePlayback;
-            a.vdb->asset = (smokeSequencePath.empty() ? app::GetDirectoryWithExecutable() / "textures/smoke-sequence"
+            a.vdb->asset = (smokeSequencePath.empty() ? app::GetDirectoryWithExecutable() / "textures/smoke-probe.avol"
                                                       : smokeSequencePath)
                                .string();
             a.name = CurrentDemoCase() == JangaFxDemo ? "JangaFX animated VDB" : "Animated VDB";
@@ -261,9 +261,9 @@ void ActorDisplayBounds(unsigned actor, F3 &low, F3 &high, F3 &center) const
         high[c] = actors[actor].upper[c] + offset[c];
         center[c] = actors[actor].position[c] + offset[c];
     }
-    if (actors[actor].vdb && uploadedSmokeFrame >= 0 && !smokeFrameHulls.empty())
+    if (actors[actor].vdb && uploadedSmokeFrame >= 0 && !volumeSequence.hulls.empty())
     {
-        const auto &support = smokeFrameHulls.at(uploadedSmokeFrame);
+        const auto &support = volumeSequence.hulls.at(uploadedSmokeFrame);
         low = high = center;
         if (support.axisLo[0] > support.axisHi[0]) return;
         low = high = VdbWorldCorner(actor, support, 0);
@@ -394,6 +394,212 @@ avboit::SceneLightingSettings ActorLighting() const
     }
     return settings;
 }
+std::filesystem::path VolumeDialog(bool source, bool save)
+{
+    wchar_t path[32768]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = GetActiveWindow();
+    dialog.lpstrFilter = source ? L"OpenVDB frame (*.vdb)\0*.vdb\0" : L"Volume asset (*.avol)\0*.avol\0";
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = DWORD(std::size(path));
+    dialog.lpstrDefExt = source ? L"vdb" : L"avol";
+    dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    return (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) ? std::filesystem::path(path)
+                                                                          : std::filesystem::path{};
+}
+
+void SelectVolumeAsset(avboit::VdbPlayback &actor,const std::filesystem::path &path)
+{
+    actor.asset=path.string();
+    requestedVolumeLod=0;
+    volumeReloadRequested=rebuildRequested=preserveMaterialsOnRebuild=true;
+}
+
+void DrawVolumeImport(avboit::VdbPlayback &actor)
+{
+    if (!ImGui::TreeNode("Import VDB sequence"))
+        return;
+    if (volumeImportJob.valid() && volumeImportJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        importStatus = volumeImportJob.get();
+        if (!importStatus.empty()) importedAsset.clear();
+        else importStatus = "Converted " + importedAsset.filename().string();
+    }
+    ImGui::SliderInt("LOD count", &importLods, 1, 4);
+    ImGui::SliderFloat("Playback FPS", &importFps, 1.f, 120.f, "%.0f");
+    ImGui::Checkbox("Source Z up", &importZUp);
+    ImGui::BeginDisabled(volumeImportJob.valid());
+    if (ImGui::Button("Convert VDB frames..."))
+    {
+        auto first = VolumeDialog(true, false);
+        auto output = first.empty() ? std::filesystem::path{} : VolumeDialog(false, true);
+        if (!output.empty())
+        {
+            importedAsset = output;
+            importStatus = "Converting density frames...";
+            volumeImportJob =
+                std::async(std::launch::async,
+                           [first, output, lods = importLods, fps = importFps, zUp = importZUp]() -> std::string
+                           {
+                               try
+                               {
+                                   avboit::ImportVdb(first, output, 128, lods, fps, zUp);
+                                   return {};
+                               }
+                               catch (const std::exception &e)
+                               {
+                                   return e.what();
+                               }
+                           });
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("%s", importStatus.c_str());
+    if (!volumeImportJob.valid() && !importedAsset.empty() && ImGui::Button("Use imported volume"))
+        SelectVolumeAsset(actor,importedAsset);
+    ImGui::TreePop();
+}
+
+void DrawVolumeLod()
+{
+    if (volumeSequence.lodCount <= 1)
+        return;
+    std::string preview = "LOD " + std::to_string(requestedVolumeLod);
+    bool open = ImGui::BeginCombo("Volume asset LOD", preview.c_str());
+    uiHalfVoxel = ImGui::GetItemRectMin();
+    uiHalfVoxel.x += 8;
+    uiHalfVoxel.y += 8;
+    if (open)
+    {
+        for (unsigned i = 0; i < volumeSequence.lodCount; ++i)
+        {
+            auto label = "LOD " + std::to_string(i);
+            if (ImGui::Selectable(label.c_str(), requestedVolumeLod == i))
+            {
+                requestedVolumeLod = i;
+                rebuildRequested = preserveMaterialsOnRebuild = true;
+            }
+            uiVolumeLods[i] = ImGui::GetItemRectMin();
+            uiVolumeLods[i].x += 4;
+            uiVolumeLods[i].y += 4;
+        }
+        ImGui::EndCombo();
+    }
+}
+void DrawGrenadeProperties()
+{
+    ImGui::Checkbox("Flow animation", &smokeFlowPlaying);
+    ImGui::SliderFloat("Flow speed", &smokeFlowSpeed, 0.f, 3.f, "%.2fx");
+    if (ImGui::Button("Reset flow"))
+    {
+        smokeFlowTime = 0.f;
+        if (temporalAA)
+            temporalAA->Invalidate();
+    }
+    float radiusMetres = grenadeRadius * .1f;
+    if (ImGui::SliderFloat("Spread radius", &radiusMetres, .4f, 4.f, "%.1f m"))
+    {
+        grenadeRadius = radiusMetres * 10.f;
+        rebuildRequested = preserveMaterialsOnRebuild = true;
+    }
+    ImGui::TextWrapped("Unobstructed gameplay coverage. Scene collision is not simulated.");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Bullet smoke interaction");
+    ImGui::Checkbox("Auto fire through smoke", &autoSmokeShots);
+    ImGui::SliderFloat("Shots per second", &smokeShotsPerSecond, 1.f, 15.f, "%.1f");
+    ImGui::SliderFloat("Capsule radius (m)", &smokeShotRadius, .05f, 1.f, "%.2f");
+    ImGui::SliderFloat("Recovery time (s)", &smokeShotLifetime, .2f, 5.f, "%.1f");
+    if (ImGui::Button("Shoot through centre"))
+        FireSmokeShot(false);
+    ImGui::SameLine();
+    if (ImGui::Button("15 shot burst"))
+        SetSmokeShotPreview(15);
+    if (ImGui::Button("Clear bullet trails"))
+        smokeTrails.Clear();
+    ImGui::Text("Active capsules: %u / 15. F: shoot along camera forward.", smokeTrails.Count());
+    ImGui::TextWrapped("World-space visual clearing; demo bullets are not collision-clipped.");
+}
+
+// Rebuilding fixture geometry changes numeric IDs. Match retained actors by rest pose
+// and material kind, then remap the optional nested-shell anchor through that match.
+void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const avboit::MaterialTable &oldMaterials,
+                          int selection)
+{
+    std::vector<int> remap(previous.size(), -1);
+    for (unsigned i = 0; i < actors.size(); ++i)
+    {
+        auto &a = actors[i];
+        for (unsigned j = 0; j < previous.size(); ++j)
+        {
+            const auto &old = previous[j];
+            const bool mesh = a.endRecord > a.firstRecord;
+            if (remap[j] >= 0 || old.type != a.type || old.homePosition != a.homePosition ||
+                old.endRecord - old.firstRecord != a.endRecord - a.firstRecord ||
+                (mesh && oldMaterials.entries[old.material].kind != materials.entries[a.material].kind))
+                continue;
+            remap[j] = int(i);
+            a.position = old.position;
+            a.rotation = old.rotation;
+            a.enabled = old.enabled;
+            a.lightIntensity = old.lightIntensity;
+            a.animate = old.animate;
+            a.vdb = old.vdb;
+            if (mesh)
+                materials.entries[a.material] = oldMaterials.entries[old.material];
+            ApplyActorTransform(i);
+            break;
+        }
+    }
+    for (unsigned j = 0; j < previous.size(); ++j)
+    {
+        if (remap[j] < 0 || previous[j].endRecord == previous[j].firstRecord)
+            continue;
+        auto &anchor = materials.entries[actors[remap[j]].material].flatAnchorActor;
+        if (anchor >= 0)
+            anchor = remap.at(anchor);
+    }
+    if (selection >= 0 && size_t(selection) < remap.size() && remap[selection] >= 0)
+        SelectActor(remap[selection]);
+    interfaceSelectionDirty = shadowDirty = true;
+}
+
+void DrawFixtureControls()
+{
+    bool open = ImGui::TreeNode("Preset fixtures");
+    uiFixtureControls = ImGui::GetItemRectMin();
+    uiFixtureControls.x += 6;
+    uiFixtureControls.y += 6;
+    if (!open)
+        return;
+    ImGui::TextDisabled("Add or remove fixture groups in this preset.");
+    bool changed = false;
+    if (animate || HasVfxDraws())
+        ImGui::SliderFloat("Animation time", &time, 0, 8, "%.2f s");
+    ImGui::BeginDisabled(stressPreset != 0);
+    changed |= ImGui::Checkbox("Scene glass panes", &sceneGlassPanes);
+    uiGlassPanes = ImGui::GetItemRectMin();
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(stressPreset != 0);
+    changed |= ImGui::Checkbox("Glass sphere", &glassSphere);
+    ImGui::EndDisabled();
+    changed |= ImGui::Checkbox("Inversion calibration board", &calibrationBoard);
+    changed |= ImGui::Checkbox("Emissive balls", &emissiveBalls);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(stressPreset != 0);
+    changed |= ImGui::Checkbox("Front smoke", &showSmoke);
+    uiSmoke = ImGui::GetItemRectMin();
+    uiSmoke.x += 6;
+    uiSmoke.y += 6;
+    ImGui::EndDisabled();
+    if (changed)
+    {
+        rebuildRequested = rebuildFixtureActors = true;
+        preserveMaterialsOnRebuild = false;
+    }
+    ImGui::TreePop();
+}
+
 void DrawActorEditor()
 {
     ImGui::TextDisabled("Click an actor or filter the list below.");
@@ -445,33 +651,23 @@ void DrawActorEditor()
     if (ImGui::Button("Reset all transforms"))
         for (unsigned i = 0; i < actors.size(); ++i)
             ResetActor(i);
+    if (gameplayGrenade && a.type == avboit::ActorType::Transparent && materials.entries[a.material].kind == 6)
+        DrawGrenadeProperties();
     if (a.vdb)
     {
         ImGui::SeparatorText("VDB animation");
         ImGui::TextWrapped("Asset: %s", a.vdb->asset.c_str());
-        const std::filesystem::path asset(a.vdb->asset);
-        const auto folder = asset.filename();
-        if (asset.parent_path().filename() == "jangafx-smoke" &&
-            (folder == "sequence128-4bit" || folder == "sequence64-4bit"))
+        if (ImGui::Button("Open volume asset..."))
         {
-            bool half = folder == "sequence64-4bit";
-            const auto other = asset.parent_path() / (half ? "sequence128-4bit" : "sequence64-4bit");
-            if (ImGui::Checkbox("Half voxel resolution (64 cubed)", &half))
+            auto path = VolumeDialog(false, false);
+            if (!path.empty())
             {
-                if (std::filesystem::is_regular_file(other / "sequence.txt"))
-                {
-                    runtimeError.clear();
-                    a.vdb->asset = other.string();
-                    rebuildRequested = preserveMaterialsOnRebuild = true;
-                }
-                else
-                    runtimeError = "VDB sequence not installed: " + other.string();
+                SelectVolumeAsset(*a.vdb,path);
             }
-            uiHalfVoxel = ImGui::GetItemRectMin();
-            uiHalfVoxel.x += 7.f;
-            uiHalfVoxel.y += 7.f;
         }
-        if (UseTextureVdb() && directionalColumns.Available())
+        DrawVolumeImport(*a.vdb);
+
+        if (UseTextureVdb() && volumeSequence.columns.Available())
         {
             bool changed = ImGui::Checkbox("Six-direction self-shadow (replaces volume MSM)", &requestColumns);
             changed |= ImGui::Checkbox("Directional occlusion for SH GI", &directionalGi);
@@ -490,7 +686,7 @@ void DrawActorEditor()
             a.vdb->frame = 0.f;
             a.vdb->playing = true;
         }
-        float lastFrame = float(smokeFrames.empty() ? 0 : smokeFrames.size() - 1);
+        float lastFrame = float(volumeSequence.frames.empty() ? 0 : volumeSequence.frames.size() - 1);
         if (ImGui::SliderFloat("Frame", &a.vdb->frame, 0.f, lastFrame, "%.2f"))
         {
             a.vdb->playing = false;

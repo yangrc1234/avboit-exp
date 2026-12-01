@@ -13,21 +13,56 @@ from PIL import Image
 
 def run(exe, folder, shots, radius, reference=False, rebuild=False, camera=0):
     folder.mkdir(parents=True, exist_ok=True)
-    command = [str(exe), "--benchmark", "60", "--sponza", "--stress", "24", "--gameplay-grenade",
-               "--volume-step", ".5", "--volume-extinction", "6", "--sun-intensity", "6",
-               "--spot-intensity", "0", "--taa", "--render-width", "2560", "--render-height", "1440",
-               "--time", "4", "--smoke-shots", str(shots), "--smoke-shot-radius", str(radius),
-               "--camera-preset", str(camera)]
+    command = [
+        str(exe),
+        "--benchmark",
+        "60",
+        "--sponza",
+        "--stress",
+        "24",
+        "--gameplay-grenade",
+        "--volume-step",
+        ".5",
+        "--volume-extinction",
+        "6",
+        "--sun-intensity",
+        "6",
+        "--spot-intensity",
+        "0",
+        "--taa",
+        "--render-width",
+        "2560",
+        "--render-height",
+        "1440",
+        "--time",
+        "4",
+        "--smoke-shots",
+        str(shots),
+        "--smoke-shot-radius",
+        str(radius),
+        "--camera-preset",
+        str(camera),
+    ]
     if reference:
         command.append("--smoke-trail-reference")
     if rebuild:
         command.append("--smoke-trail-rebuild")
     with (folder / "capture.log").open("w") as log:
-        subprocess.run(command, cwd=folder, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+        subprocess.run(
+            command, cwd=folder, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180
+        )
     with (folder / "native-benchmark.csv").open() as stream:
         rows = list(csv.DictReader(line for line in stream if not line.startswith("#")))
-    timing = {key: statistics.median(float(row[key]) for row in rows) for key in
-              ["frame_ms", "shadow_ms", "extinction_splat_ms", "volume_accumulation_ms", "smoke_trail_index_ms"]}
+    timing = {
+        key: statistics.median(float(row[key]) for row in rows)
+        for key in [
+            "frame_ms",
+            "shadow_ms",
+            "extinction_splat_ms",
+            "volume_accumulation_ms",
+            "smoke_trail_index_ms",
+        ]
+    }
     Image.open(folder / "native-raster.ppm").save(folder / "preview.png")
     print(folder.name, timing, flush=True)
     return timing
@@ -45,7 +80,9 @@ def compare(reference, indexed):
         if (reference / name).exists():
             result[name] = (reference / name).read_bytes() == (indexed / name).read_bytes()
     print("comparison", result, flush=True)
-    if result["image_max_difference"] > 1 or not all(v for k, v in result.items() if k != "image_max_difference"):
+    if result["image_max_difference"] > 1 or not all(
+        v for k, v in result.items() if k != "image_max_difference"
+    ):
         raise AssertionError(f"Capsule index changed the analytic result: {result}")
     return result
 
@@ -57,14 +94,20 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=root / "build/smoke-trail-lut")
     args = parser.parse_args()
     result = {}
-    for name, count, radius, camera in [("fifteen", 15, .45, 0), ("one", 1, .45, 0),
-                                        ("none", 0, .45, 0), ("thin", 15, .01, 0),
-                                        ("near", 15, .45, 11)]:
+    for name, count, radius, camera in [
+        ("fifteen", 15, 0.45, 0),
+        ("one", 1, 0.45, 0),
+        ("none", 0, 0.45, 0),
+        ("thin", 15, 0.01, 0),
+        ("near", 15, 0.45, 11),
+    ]:
         ref, lut = args.output / (name + "-reference"), args.output / (name + "-lut")
-        result[name] = {"reference": run(args.exe, ref, count, radius, True, camera=camera),
-                        "lut": run(args.exe, lut, count, radius, camera=camera)}
+        result[name] = {
+            "reference": run(args.exe, ref, count, radius, True, camera=camera),
+            "lut": run(args.exe, lut, count, radius, camera=camera),
+        }
         result[name]["comparison"] = compare(ref, lut)
         (args.output / "summary.json").write_text(json.dumps(result, indent=2))
-    result["rebuild"] = run(args.exe, args.output / "fifteen-rebuild", 15, .45, rebuild=True)
+    result["rebuild"] = run(args.exe, args.output / "fifteen-rebuild", 15, 0.45, rebuild=True)
     compare(args.output / "fifteen-reference", args.output / "fifteen-rebuild")
     (args.output / "summary.json").write_text(json.dumps(result, indent=2))

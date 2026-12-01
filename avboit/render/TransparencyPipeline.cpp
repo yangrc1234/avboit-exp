@@ -85,7 +85,6 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     oitInputs.vdbBrickVertex = inputs.vdbBrickVertex;
     oitInputs.brickClassify = inputs.brickClassify;
     oitInputs.brickLowPixel = inputs.brickLowPixel;
-    oitInputs.slabVertex = inputs.slabVertex;
     oitInputs.vdbCornerCache = inputs.vdbCornerCache;
     oitInputs.cornerGrid = inputs.cornerGrid;
     oitInputs.vdbProxyCells = inputs.vdbProxyCells;
@@ -218,7 +217,8 @@ void TransparencyPipeline::Record(nvrhi::ICommandList *commands, const Transpare
          [&] { m_zero.RecordDepth(commands, frame.zeroDepth); });
     m_resolve.RecordAccumulation(commands, frame.geometryDraws, frame.activeBrickCount,
                                  {route(Stage::AccumulationClear), route(Stage::VolumeAccumulation),
-                                  route(Stage::VolumeUpsample), route(Stage::Accumulation), route(Stage::BrickClassify), route(Stage::SlabDraw)});
+                                  route(Stage::VolumeUpsample), route(Stage::Accumulation),
+                                  route(Stage::BrickClassify)});
     pass(Stage::Resolve, "Refracted B prime / transparency tiles",
          [&] { m_resolve.RecordResolve(commands, frame.poisonResolve); });
     m_gaussian.RecordBlur(commands, frame.lastBlurMip, frame.poisonResolve, route(Stage::BlurBase), route(Stage::Blur));

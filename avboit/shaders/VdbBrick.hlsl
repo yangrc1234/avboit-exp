@@ -28,7 +28,7 @@ struct Brick
 #if BRICK_VERTEX_LIGHT || BRICK_LIGHT_MODE == 2
     nointerpolation float3 cornerLight[8] : BRICKLIGHT;
 #endif
-#if SLAB_BOUNDARY || VS_CLASSIFY
+#if VS_CLASSIFY
     nointerpolation uint singleStep : SINGLESTEP;
 #endif
     nointerpolation uint record : RECORD;
@@ -56,9 +56,6 @@ Brick brickVertex(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     uint4 item = BrickList[low ? count - 1u - instance : instance];
     instance = item.x & 0x7fffffffu;
     uint entry = item.y;
-#if SLAB_BOUNDARY
-    o.singleStep = item.w >> 31u;
-#endif
     uint actorVertex = ActorVertex & 0x7fffffffu;
 #else
     uint entry = VdbEntry(instance);
@@ -143,7 +140,7 @@ float BrickDensity(Brick b, float3 voxel)
     {
         uint3 c = uint3(corner & 1u, (corner >> 1) & 1u, corner >> 2);
         float3 w = lerp(1. - f, f, float3(c));
-        value += w.x * w.y * w.z * LoadSmokeVoxel(b.record, base + c.x + 5u*c.y + 25u*c.z, false);
+        value += w.x * w.y * w.z * LoadSmokeVoxel(b.record, base + c.x + 5u*c.y + 25u*c.z);
     }
     float mask = GameplaySmokeMask.SampleLevel(LinearClamp, (voxel + .5) / VdbSize, 0);
     return (b.densityDecode.x + value * b.densityDecode.y) * mask;
@@ -234,7 +231,7 @@ void AddBrickLight(inout BrickTargets o, float3 materialColor, float2 uv, float3
 }
 #endif
 
-#if CLASSIFIED_LOW || SLAB_BOUNDARY || VS_CLASSIFY
+#if CLASSIFIED_LOW || VS_CLASSIFY
 BrickTargets MidpointBrick(Brick b, float2 uv, float3 ray, float3 velocity, float2 interval, float rayZ, float interfaceT)
 {
     BrickTargets o;
@@ -293,7 +290,7 @@ BrickTargets brickPixel(Brick b)
 #if CLASSIFIED_LOW
     return MidpointBrick(b, uv, ray, velocity, interval, rayZ, interfaceT);
 #else
-#if SLAB_BOUNDARY || VS_CLASSIFY
+#if VS_CLASSIFY
     [branch] if (b.singleStep)
         return MidpointBrick(b, uv, ray, velocity, interval, rayZ, interfaceT);
 #endif

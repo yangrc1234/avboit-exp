@@ -41,7 +41,6 @@ class GpuProfiler
         TemporalAA,
         Display,
         SmokeTrailIndex,
-        SlabDraw,
         Count
     };
     static constexpr unsigned RingSize = 6;

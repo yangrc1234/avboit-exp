@@ -80,9 +80,9 @@
 准备 [JangaFX 4-bit sequence](BAKED_SMOKE.zh-CN.md) 并构建 viewer 后，在仓库根目录执行：
 
 ```powershell
-python avboit/tests/profile_smoke_accumulation.py
-python avboit/tests/profile_smoke_accumulation.py --extra
-python avboit/tests/profile_smoke_accumulation.py --coarse
+python tools/profiling/profile_smoke_accumulation.py
+python tools/profiling/profile_smoke_accumulation.py --extra
+python tools/profiling/profile_smoke_accumulation.py --coarse
 ```
 
 输出在 `build/accumulation-audit/`：每组 command.json、run.log、GPU timestamp CSV、最终画面，以及 summary.json（中位数、P10/P90、校验哈希）。大体积临时原始贴图检查后删除。

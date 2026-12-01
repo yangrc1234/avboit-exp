@@ -85,6 +85,7 @@ Build and start the default procedural scene:
 ```powershell
 git clone --recursive https://github.com/yangrc1234/avboit-exp.git
 cd avboit-exp
+vcpkg install openvdb:x64-windows --classic
 python build_native.py
 .\bin\avboit_viewer.exe
 ```
@@ -100,7 +101,7 @@ python tools/fetch_sponza.py
 No rebuild is needed; you can also select **Background → Sponza** in ImGui after
 downloading. Sponza's separate license is listed in [third-party notices](THIRD_PARTY_NOTICES.md).
 
-**Animated smoke.** Install Git LFS and run `git lfs pull` in the clone before building. The build unpacks both Q4 resolutions. Select **Scene → JangaFX / animated VDB smoke** to play the sequence. The density comes from JangaFX’s **High-Res Smoke Plume** (CC0). [Original VDBs](https://jangafx.com/software/embergen/download/free-vdb-animations) · [Asset and conversion notes](docs/BAKED_SMOKE.zh-CN.md#jangafx-import)
+**Animated smoke.** Install Git LFS and run `git lfs pull` in the clone before building. The viewer imports VDB sequences from the Actors tab and stores both Q4 resolutions in one asset. Select **Scene → JangaFX / animated VDB smoke** to play the sequence. The density comes from JangaFX’s **High-Res Smoke Plume** (CC0). [Original VDBs](https://jangafx.com/software/embergen/download/free-vdb-animations) · [Asset and conversion notes](docs/BAKED_SMOKE.zh-CN.md#jangafx)
 
 Use **Background** and **Scene preset** in ImGui to change scenes. WASD/QE moves,
 right mouse looks, Home resets, B changes reconstruction, G toggles frost, V

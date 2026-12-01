@@ -1,6 +1,6 @@
 # JangaFX 近距离性能审计（2026-11-06）
 
-当前面板以 **Smooth**、**Detailed** 和 **View-plane slab** 命名。下表中的 CS Low 对应 Smooth，CS Balanced 对应 Detailed。各次实验的名字和计时按当时版本保留。当前可用命令见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md)。
+当前面板提供 **Smooth** 和 **Detailed**。View-plane slab 已移除，表中保留其实验数据。下表中的 CS Low 对应 Smooth，CS Balanced 对应 Detailed。各次实验的名字和计时按当时版本保留。当前可用命令见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md)。
 
 ## 64³ 稀疏 BC4 与 8³ 六方向自阴影
 
@@ -13,7 +13,7 @@ JangaFX 固定第 80 帧，Sponza 近景相机 10，单 actor，extinction 6。R
 | Q4 | 六方向 | 0.076 | 0.204 | 0.502 | 4.262 |
 | 稀疏 BC4 | 六方向 | 0.076 | 0.178 | 0.461 | 4.195 |
 
-BC4 路径已回退，上表保留实验结果。当前烟雾使用稀疏 Q4。运行 `python tools/bake_directional_columns.py <序列目录>` 生成 `columns.r8`。在 Smooth 或 View-plane slab 下选中 VDB actor，即可切换 **Six-direction self-shadow**。命令行可用 `--vdb-directional-shadow` 配合 `--smoke-sequence`。
+BC4 路径已回退，上表保留实验结果。当前烟雾使用稀疏 Q4。viewer 导入时生成六方向遮蔽数据。在 Smooth 下选中 VDB actor，即可切换 **Six-direction self-shadow**。命令行可用 `--vdb-directional-shadow` 配合 `--smoke-sequence`。
 
 六方向资源每帧 3072 B。每个方向烘焙到体积边界的密度积分，在光照缓存中按局部光线方向和世界尺度重建光学厚度，并保留常规阴影和原有多重散射响应。该模式关闭体积 MSM，因此烟雾投到场景和其他烟团的阴影会消失。烘焙列也不会随运行时的 gameplay mask 改变。
 
@@ -46,13 +46,13 @@ RTX 3070，StablePowerState，View-plane slab + Low，半分辨率体积，TAA�
 | 1440p 玻璃穿烟 | 0.96 | 0.80 |
 | 720p 烟外近景 | 0.30 | 0.24 |
 
-1440p 烟内的独立 brick 实例从 465 降到 156，slab 切片从 235 降到 26。Upsample 两档都约 0.27 ms。166 帧 Q4 数据连同环境光遮蔽从 55.77 MiB 降到 8.93 MiB。64³ 的薄烟外沿变宽，细小的卷曲和亮暗层次减弱。[资产生成与预览](BAKED_SMOKE.zh-CN.md#密度体素分辨率对比)
+1440p 烟内的独立 brick 实例从 465 降到 156，slab 切片从 235 降到 26。Upsample 两档都约 0.27 ms。166 帧 Q4 数据连同环境光遮蔽从 55.77 MiB 降到 8.93 MiB。64³ 的薄烟外沿变宽，细小的卷曲和亮暗层次减弱。[资产生成与预览](BAKED_SMOKE.zh-CN.md)
 
 同一配置下也测了让组内空 brick 放弃合并投票。1440p 烟内的独立 draw 从 0.833 降到 0.752 ms，slab draw 从 0.599 上升到 0.711 ms，保留原来的全组有效规则。单独对 bilateral upsample 的对齐像素添加直接加载分支，在 1440p 近景从 0.270 升到 0.299 ms，保留原来的统一采样路径。
 
 ## 低配采样预设的画质对照
 
-RTX 3070，StablePowerState，JangaFX 第 80 帧，消光 6/m，TAA 和半分辨率体积开启。每格依次为 Standard / Low / Minimum 三档的体积 accumulation 与 upsample 逐帧之和，单位 ms，每组 100 帧取中位数。不同预设同时改变细步长与便宜档的覆盖范围。完整数值见[采样预设](BAKED_SMOKE.zh-CN.md#运行原型)。
+RTX 3070，StablePowerState，JangaFX 第 80 帧，消光 6/m，TAA 和半分辨率体积开启。每格依次为 Standard / Low / Minimum 三档的体积 accumulation 与 upsample 逐帧之和，单位 ms，每组 100 帧取中位数。不同预设同时改变细步长与便宜档的覆盖范围。完整数值见[采样预设](BAKED_SMOKE.zh-CN.md)。
 
 | 模式 | 1440p 烟外近景 | 1440p 烟内 | 1440p 玻璃穿烟 | 720p 烟外近景 |
 |---|---:|---:|---:|---:|
@@ -104,7 +104,7 @@ RTX 3070，StablePowerState，2560×1440，半分辨率烟雾，TAA，2.5 cm 步
 
 ## 修改分档光照前的 JangaFX 近景对比（2026-11-29）
 
-下表记录旧版本。后续近景对照中，Balanced 的整块中心光照出现亮度断层，已改成在每条射线交段内错开位置采一次光照。旧 Performance 在逐步光照与低分辨率缓存之间切换时可见砖块接缝，已移除。当前预设见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md#运行原型)。本页后面的 Performance 计时以及当时 CS/VS 分类的比较都是历史数据。
+下表记录旧版本。后续近景对照中，Balanced 的整块中心光照出现亮度断层，已改成在每条射线交段内错开位置采一次光照。旧 Performance 在逐步光照与低分辨率缓存之间切换时可见砖块接缝，已移除。当前预设见[烘焙烟雾说明](BAKED_SMOKE.zh-CN.md)。本页后面的 Performance 计时以及当时 CS/VS 分类的比较都是历史数据。
 
 在 **VDB pixel march** 中选 **Classified / rectangle**，然后用 **Brick LOD** 比较着色策略。默认分类由 CS 执行。每个非空 brick 用前侧深度处的 T-LUT 估算可见度，精细、便宜两档各提交一次 indirect draw。跨近裁面的 brick 保留精细采样。矩形和六面体是两种光栅代理，可以使用同一套分档规则。
 
@@ -351,3 +351,42 @@ Shadow stage 包含普通阴影和 MSM，不能全部算作烟雾新增开销。
 1.5 ms 若包含全部烟雾增量，必须另做无烟基线；本轮共享 pass 耗时不能直接当增量相加。
 
 原始 CSV、command.json 和截图：`build/jangafx-profile/`；汇总：`summary.json`。
+
+## 原型阶段烟雾资产与采样对照
+
+以下为当时的测量，保留原配置名称和单位。
+
+### 运行原型
+
+| 模式 | 光照与积分 |
+| --- | --- |
+| **Smooth**（默认） | CS 对共享角点计算带阴影的光照。两档 PS 都采同一份光照缓存。T 高于 0.70 时细步进，低透射部分在每个 brick 交段的中点积分一次。 |
+| **Detailed** | T 高于 0.50 时逐步计算光照，低透射部分在交段内取一次抖动光照样本。适合检查细小的阴影变化。 |
+| **View-plane slab**（实验） | 遮挡充分的相邻 brick 合并为视平面网格。**Min occlusion for cheap shading** 默认 0.30；降低它会扩大网格着色的范围。 |
+| 采样预设 | 细步长 | Smooth / slab 便宜档 T | Detailed 便宜档 T | slab 双倍层距 T |
+| --- | ---: | ---: | ---: | ---: |
+| Standard | 5 cm | 0.70 | 0.50 | 0.10 |
+| Low | 10 cm | 0.90 | 0.80 | 0.45 |
+| Minimum | 20 cm | 0.98 | 0.95 | 0.85 |
+
+### 默认质量配置下的步长对照
+
+| 步长 | Volume accumulation | Upsample | TAA | 整帧 |
+| --- | ---: | ---: | ---: | ---: |
+| 10 cm | 4.7360 ms | 0.8376 ms | 0.3215 ms | 11.0469 ms |
+| 25 cm | 2.8457 ms | 0.8366 ms | 0.3205 ms | 8.9329 ms |
+| 50 cm | 1.7121 ms | 0.8371 ms | 0.3215 ms | 7.9852 ms |
+
+### VDB proxy stencil
+
+| 场景 | actor + stencil | 单 brick 逐步着色 | 单 brick 合并着色 |
+| --- | ---: | ---: | ---: |
+| 烟外近景，消光 6 | 3.58 ms | 2.29 ms | 1.20 ms |
+| 烟内，消光 6 | 7.02 ms | 5.82 ms | 3.16 ms |
+| 两团稀疏烟，消光 6 | 1.67 ms | 0.77 ms | 0.41 ms |
+| 烟外近景，消光 32 | 2.62 ms | 2.03 ms | 1.10 ms |
+| 镜头 | 1280×720 串行 | 1280×720 分摊 | 2560×1440 串行 | 2560×1440 分摊 |
+| --- | ---: | ---: | ---: | ---: |
+| 烟外近景 | 1.86 ms | 1.69 ms | 5.02 ms | 4.59 ms |
+| 烟内 | 4.17 ms | 3.82 ms | 13.95 ms | 12.93 ms |
+| 玻璃穿烟 | 2.10 ms | 1.93 ms | 5.22 ms | 4.80 ms |

@@ -19,6 +19,8 @@ def main():
     viewers = [args.reference.resolve(), args.package.resolve() / "bin/avboit_viewer.exe"]
     fixtures = [
         [],
+        ["--stress", "24", "--volume-lod", "0"],
+        ["--stress", "24", "--volume-lod", "1", "--smoke-sequence", "@plume"],
         ["--sparse-blur", "--emissive-balls", "--no-smoke"],
         ["--fixed-z", "--depth-budget", "16", "--render-width", "641", "--render-height", "385"],
         ["--stress", "6", "--protect-background", "--background-threshold", ".1"],
@@ -34,7 +36,20 @@ def main():
             results = []
             for viewer in viewers:
                 result = subprocess.run(
-                    [str(viewer), "--headless", *fixture], cwd=directory, capture_output=True
+                    [
+                        str(viewer),
+                        "--headless",
+                        *(
+                            (
+                                str(viewer.parent / "textures/jangafx-plume.avol")
+                                if a == "@plume"
+                                else a
+                            )
+                            for a in fixture
+                        ),
+                    ],
+                    cwd=directory,
+                    capture_output=True,
                 )
                 if result.returncode:
                     raise RuntimeError((result.stdout + result.stderr).decode(errors="replace"))

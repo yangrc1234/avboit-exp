@@ -12,8 +12,8 @@ from capture_utils import texture
 root = Path(__file__).resolve().parents[2]
 out = root / "build/stochastic-smoke"
 out.mkdir(exist_ok=True)
-sequence = root / "build/jangafx-smoke/sequence128-4bit"
-if not (sequence / "sequence.txt").exists():
+sequence = root / "assets/textures/jangafx-plume.avol"
+if not sequence.exists():
     raise SystemExit("Prepare the JangaFX 4-bit sequence; see docs/BAKED_SMOKE.zh-CN.md")
 summary = {}
 

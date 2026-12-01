@@ -22,7 +22,7 @@ struct TransparencyInputs
     bool fixedDepth = false, hardwareDepth = false;
     bool marchHeatmap = false;
     nvrhi::ShaderHandle vdbMarchCompute, vdbProxyVertex, vdbBrickVertex;
-    nvrhi::ShaderHandle vdbCornerCache, brickClassify, brickLowPixel, slabVertex;
+    nvrhi::ShaderHandle vdbCornerCache, brickClassify, brickLowPixel;
     std::array<unsigned, 3> cornerGrid{};
     unsigned vdbProxyCells = 0;
     unsigned brickQuadFirstIndex = ~0u;
@@ -76,7 +76,6 @@ class TransparencyPipeline
         VolumeAccumulation,
         VolumeUpsample,
         BrickClassify,
-        SlabDraw,
         Accumulation,
         Resolve,
         BlurBase,

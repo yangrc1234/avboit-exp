@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import shutil
 
 
 def main():
@@ -12,6 +13,7 @@ def main():
     parser.add_argument(
         "--dxc", type=Path, help="Use installed DXC; otherwise ShaderMake downloads it"
     )
+    parser.add_argument("--vcpkg-root", type=Path, help="vcpkg installation containing OpenVDB")
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--jobs", type=int, default=8)
@@ -41,6 +43,17 @@ def main():
         "x64",
         "-DBUILD_TESTING=" + ("ON" if enabled else "OFF"),
     ]
+    vcpkg = (
+        args.vcpkg_root
+        or environment.get("VCPKG_ROOT")
+        or environment.get("VCPKG_INSTALLATION_ROOT")
+    )
+    if not vcpkg and shutil.which("vcpkg"):
+        vcpkg = Path(shutil.which("vcpkg")).parent
+    if vcpkg:
+        configure.append(
+            "-DCMAKE_TOOLCHAIN_FILE=" + str(Path(vcpkg) / "scripts/buildsystems/vcpkg.cmake")
+        )
     if args.dxc:
         configure += [
             "-DSHADERMAKE_FIND_COMPILERS=OFF",

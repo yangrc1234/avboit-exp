@@ -52,6 +52,6 @@ Atlas 的 apron 和立方体打包空槽抵消了此场景的稀疏收益。网�
 - 各存储路径对照相同相机、帧数、密度；测试截图最大差异为 1 个 8-bit 色阶。体积内部截图完全一致。此结论针对记录的测试视角，不是所有动态场景的等价性证明。
 - 开关跳空在各自布局下的记录截图一致。
 
-复现脚本：`avboit/tests/profile_grenade_storage.py`；默认跑 Sponza，`--far-open` 跑无遮挡远景，`--coarse` 跑 50 cm 步长。原始命令、日志、CSV、截图和 summary.json 分别保存在 `build/grenade-storage*`，不加入仓库。
+复现脚本：`tools/profiling/profile_grenade_storage.py`；默认跑 Sponza，`--far-open` 跑无遮挡远景，`--coarse` 跑 50 cm 步长。原始命令、日志、CSV、截图和 summary.json 分别保存在 `build/grenade-storage*`，不加入仓库。
 
 目前仍是 synthetic gameplay coverage 与本地 authority/replica 回环，详见 [Gameplay smoke](GAMEPLAY_SMOKE.zh-CN.md)。默认用展开 R8 保住 GPU 性能，网络继续用稀疏结构节省复制数据；无需让两端使用相同存储布局。

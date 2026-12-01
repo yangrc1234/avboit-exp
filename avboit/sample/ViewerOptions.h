@@ -9,20 +9,30 @@ constexpr unsigned AlignRenderDimension(unsigned value)
 {
     return (value + 3u) & ~3u;
 }
-enum class VdbMode { Smooth, Detailed, Slab, VertexLow, Reference, Actor };
+enum class VdbMode
+{
+    Smooth,
+    Detailed,
+    VertexLow,
+    Reference,
+    Actor
+};
 
 enum class VdbBudget { Standard, Low, Minimum };
 struct VdbSampling
 {
-    float stepMeters, smoothMaxT, detailedMaxT, slabCoarseMaxT;
+    float stepMeters, smoothMaxT, detailedMaxT;
 };
 constexpr VdbSampling SamplingFor(VdbBudget budget)
 {
     switch (budget)
     {
-    case VdbBudget::Low:     return {.10f, .90f, .80f, .45f};
-    case VdbBudget::Minimum: return {.20f, .98f, .95f, .85f};
-    default:                 return {.05f, .70f, .50f, .10f};
+    case VdbBudget::Low:
+        return {.10f, .90f, .80f};
+    case VdbBudget::Minimum:
+        return {.20f, .98f, .95f};
+    default:
+        return {.05f, .70f, .50f};
     }
 }
 
@@ -55,6 +65,7 @@ struct ViewerOptions
     bool smokeAo = true;
     bool bakedSmoke = false, smokeMask = true, smokeDoorOpen = true;
     bool playSmoke = true;
+    unsigned volumeLod = 0;
     float smokeFrame = 15.f;
     bool lowResolutionVolumes = true, temporalVolumeDithering = false;
     bool volumeUpsampleTest = false;
@@ -73,7 +84,6 @@ struct ViewerOptions
     VdbBudget vdbBudget = VdbBudget::Standard;
     bool vdbMotionPreview = false;
     VdbMode vdbMode = VdbMode::Smooth;
-    float slabMinOcclusion = .30f;
     bool cubicBrickLighting = false;
     bool volumeStepSpecified = false;
     bool vdbProxyStencil = false, vdbCompute = false, vdbNearRayLod = false, vdbQuarterReference = false, vdbSharedLighting = false, marchHeatmap = false;

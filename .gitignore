@@ -21,3 +21,5 @@ __pycache__/
 /*.rg16f
 /*.r11g11b10
 /*.u32
+
+/imgui.ini

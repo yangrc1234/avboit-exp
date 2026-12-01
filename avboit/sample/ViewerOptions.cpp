@@ -141,7 +141,6 @@ unsigned ReadInteger(const std::string &flag, const std::string &value, unsigned
 ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
 {
     ViewerOptions options;
-    bool customSlabThreshold = false;
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
@@ -212,6 +211,8 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
             options.vdbColumns = true;
         else if (arg == "--vdb-stack")
             options.vdbStack = ReadInteger(arg, value(), 1, 3);
+        else if (arg == "--volume-lod")
+            options.volumeLod = ReadInteger(arg, value(), 0, 3);
         else if (arg == "--smoke-sequence")
         {
             options.smokeSequencePath = value();
@@ -232,11 +233,6 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
             options.smokeShots = ReadInteger(arg, value(), 0, 15);
         else if (arg == "--smoke-shot-radius")
             options.smokeShotRadius = ReadFloat(arg, value(), .005f, 1.f);
-        else if (arg == "--slab-min-occlusion")
-        {
-            options.slabMinOcclusion = ReadFloat(arg, value(), 0.f, 1.f);
-            customSlabThreshold = true;
-        }
         else if (arg == "--vdb-budget")
         {
             const std::string budget = value();
@@ -249,8 +245,8 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
         {
             const std::string mode = value();
             if (mode == "smooth") options.vdbMode = VdbMode::Smooth;
-            else if (mode == "detailed") options.vdbMode = VdbMode::Detailed;
-            else if (mode == "slab") options.vdbMode = VdbMode::Slab;
+            else if (mode == "detailed")
+                options.vdbMode = VdbMode::Detailed;
             else if (mode == "vertex-low") options.vdbMode = VdbMode::VertexLow;
             else if (mode == "reference") options.vdbMode = VdbMode::Reference;
             else if (mode == "actor") options.vdbMode = VdbMode::Actor;
@@ -343,14 +339,11 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
     options.headless |= options.uiCapture || options.benchmarkFrames > 0 || options.vdbMotionPreview;
     if (options.vdbColumns)
     {
-        if ((options.vdbMode != VdbMode::Slab && options.vdbMode != VdbMode::Smooth) ||
-            !std::filesystem::is_regular_file(std::filesystem::path(options.smokeSequencePath) / "columns.r8"))
-            throw std::invalid_argument("Use --smoke-sequence with baked columns.r8 and --vdb-mode smooth or slab");
+        if (options.vdbMode != VdbMode::Smooth || !std::filesystem::is_regular_file(options.smokeSequencePath))
+            throw std::invalid_argument("Use --smoke-sequence with baked directional columns and --vdb-mode smooth");
     }
     if (options.vdbStack > 1 && (!options.headless || options.stressPreset != 24 || options.smokeSequencePath.empty()))
         throw std::invalid_argument("--vdb-stack requires a headless stress 24 capture with --smoke-sequence");
-    if (!customSlabThreshold && options.vdbBudget != VdbBudget::Standard)
-        options.slabMinOcclusion = 1.f - SamplingFor(options.vdbBudget).smoothMaxT;
     options.vfx |= options.behind;
     if (options.legacyScene && options.donutScene)
         throw std::invalid_argument("--legacy-scene and --donut-scene select different scene backends");
@@ -362,7 +355,8 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
     options.renderHeight = AlignRenderDimension(options.renderHeight);
 #ifndef AVBOIT_VDB_EXPERIMENTS
     if (options.vdbCompute || options.vdbNearRayLod || options.vdbQuarterReference || options.vdbSharedLighting ||
-        options.vdbRayHull || options.vdbProxyStencil)
+        options.vdbRayHull || options.vdbProxyStencil || options.vdbMode == VdbMode::VertexLow ||
+        options.vdbMode == VdbMode::Reference)
         throw std::invalid_argument("Configure with -DAVBOIT_VDB_EXPERIMENTS=ON to use wave, hull or stencil experiments");
 #endif
     return options;
@@ -408,7 +402,7 @@ Scene and materials:
   --volume-extinction N    Initial volume material extinction, 0..128 per world unit
   --scalar-volume-gi         Use scalar occlusion for indirect light
   --volume-gi-intensity N    Mean incident volume GI (default 0.035)
-  --vdb-directional-shadow   Replace volume MSM with baked six-direction self-shadow (smooth/slab)
+  --vdb-directional-shadow   Replace volume MSM with baked six-direction self-shadow (smooth)
   --vdb-stack 1..3         Benchmark aligned smoke actors in depth (headless stress 24)
   --grenade-storage N  GPU coverage: 0 dense R8, 1 sparse byte buffer, 2 sparse hardware-filtered atlas
   --grenade-skip       Enable conservative brick empty interval skipping
@@ -419,7 +413,8 @@ Scene and materials:
   --smoke-trail-rebuild  Offline timing: rebuild the capsule index every frame
   --baked-smoke       Use compressed animated density in scenes 24/25
   --smoke-frame N     Initial zero-based frame, clamped to sequence (default 15)
-  --smoke-sequence PATH  Load a local sequence directory instead of the bundled probe
+  --volume-lod 0..3      Requested level in the selected volume asset
+  --smoke-sequence PATH  Load a compiled .avol asset
   --smoke-paused      Start paused; use Actors > VDB animation > Play / Restart
   --no-smoke-ao             Disable baked volume ambient occlusion
   --no-smoke-mask     Disable gameplay coverage for baked smoke
@@ -428,10 +423,9 @@ Scene and materials:
   --vdb-ray-hull         Clip half-resolution Q4 trilinear pixel marching against the frame's 14-DOP
   --vdb-budget standard|low|minimum   Q4 sampling presets (step and visibility thresholds)
   --vdb-motion-preview     Write 48 RGB frames in motion-preview/ for the animated Q4 review
-  --vdb-mode smooth|detailed|slab    Q4 rendering mode (default: smooth)
+  --vdb-mode smooth|detailed    Q4 rendering mode (default: smooth)
              vertex-low|reference|actor    Developer reference paths
   --vdb-cubic-lighting      View-space bicubic filtering for Smooth
-  --slab-min-occlusion 0..1   Minimum 1-max(T) for cheap slab shading (default: 0.30)
   --vdb-compute        Q4 trilinear compute raymarch (quad T mode)
   --vdb-quarter-ray-reference  Benchmark one independent ray per 2x2 accumulation texels (compute)
   --vdb-near-ray-lod     Switch wave-wide from quad to diagonal-pair to pixel rays as depth increases (compute)

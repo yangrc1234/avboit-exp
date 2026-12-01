@@ -20,10 +20,19 @@ add_library(avboit_render STATIC
 )
 target_link_libraries(avboit_render PUBLIC nvrhi)
 
-add_executable(avboit_viewer sample/NativeViewer.cpp sample/TemporalAA.cpp sample/TransformGizmo.cpp sample/DonutSceneHost.cpp sample/VolumeLighting.cpp sample/SmokeTrailLut.cpp sample/ViewerOptions.cpp sample/MaterialTable.cpp sample/SubmissionOrder.cpp sample/SceneLoader.cpp debug/GpuProfiler.cpp sample/FixtureGeometry.cpp sample/StressFixtures.cpp sample/ViewerUi.cpp)
+find_package(OpenVDB CONFIG REQUIRED)
+if(VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
+    file(WRITE "${CMAKE_BINARY_DIR}/volume-sdk.txt" "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+endif()
+add_library(avboit_volume_import SHARED sample/VolumeImport.cpp)
+set_target_properties(avboit_volume_import PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+target_compile_definitions(avboit_volume_import PRIVATE NOMINMAX AVBOIT_VOLUME_IMPORT_EXPORTS)
+target_link_libraries(avboit_volume_import PRIVATE OpenVDB::openvdb)
+
+add_executable(avboit_viewer sample/VolumeSequence.cpp sample/NativeViewer.cpp sample/TemporalAA.cpp sample/TransformGizmo.cpp sample/DonutSceneHost.cpp sample/VolumeLighting.cpp sample/SmokeTrailLut.cpp sample/ViewerOptions.cpp sample/MaterialTable.cpp sample/SubmissionOrder.cpp sample/SceneLoader.cpp debug/GpuProfiler.cpp sample/FixtureGeometry.cpp sample/StressFixtures.cpp sample/ViewerUi.cpp)
 target_link_libraries(avboit_viewer avboit_render donut_app donut_engine donut_render cgltf)
 target_sources(avboit_viewer PRIVATE debug/StablePowerState.cpp)
-target_link_libraries(avboit_viewer advapi32)
+target_link_libraries(avboit_viewer advapi32 comdlg32 avboit_volume_import)
 add_dependencies(avboit_viewer avboit_shaders)
 
 option(AVBOIT_VDB_EXPERIMENTS "Build wave march, stencil and ray hull comparison shaders" OFF)
@@ -50,26 +59,19 @@ add_custom_target(avboit_textures
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/assets/textures/smoke-noise.dds"
         "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/smoke-noise.dds"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/assets/textures/smoke-sequence"
-        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/smoke-sequence")
-# Extract the LFS payload once, then repeat only when the packed asset changes.
-set(plume_archive "${CMAKE_SOURCE_DIR}/assets/textures/jangafx-smoke-q4.zip")
-set(plume_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/jangafx-smoke")
-add_custom_command(OUTPUT "${plume_dir}/.unpacked"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${plume_dir}"
-    COMMAND ${CMAKE_COMMAND} -E chdir "${plume_dir}" ${CMAKE_COMMAND} -E tar xf "${plume_archive}"
-    COMMAND ${CMAKE_COMMAND} -E touch "${plume_dir}/.unpacked"
-    DEPENDS "${plume_archive}"
-    COMMENT "Unpacking JangaFX smoke (Git LFS)"
-    VERBATIM)
-add_custom_target(avboit_jangafx_asset DEPENDS "${plume_dir}/.unpacked")
-add_dependencies(avboit_viewer avboit_textures avboit_jangafx_asset)
-
-
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/assets/textures/smoke-probe.avol"
+        "${CMAKE_SOURCE_DIR}/assets/textures/jangafx-plume.avol"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures")
+add_dependencies(avboit_viewer avboit_textures)
 target_include_directories(avboit_viewer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(BUILD_TESTING)
+    add_executable(avboit_import_test tests/VolumeImportTest.cpp)
+    set_target_properties(avboit_import_test PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    target_link_libraries(avboit_import_test PRIVATE avboit_volume_import OpenVDB::openvdb)
+    add_test(NAME volume_import_roundtrip COMMAND ${CMAKE_COMMAND} -E env
+        "PATH=$<TARGET_FILE_DIR:avboit_viewer>;$ENV{PATH}" $<TARGET_FILE:avboit_import_test>)
     add_executable(avboit_smoke_coverage_test tests/SmokeCoverageTest.cpp)
     target_include_directories(avboit_smoke_coverage_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME smoke_coverage_replication COMMAND avboit_smoke_coverage_test)
@@ -161,7 +163,7 @@ if(BUILD_TESTING)
     add_test(NAME native_zero_depth_rgb COMMAND avboit_viewer --headless --stress 13)
     add_test(NAME native_zero_depth_smoke COMMAND avboit_viewer --headless --stress 14 --time 0.7)
 
-    foreach(target avboit_smoke_coverage_test avboit_gpu_test avboit_mrt_test avboit_options_test avboit_material_test avboit_order_test avboit_interface_test avboit_camera_test)
+    foreach(target avboit_import_test avboit_smoke_coverage_test avboit_gpu_test avboit_mrt_test avboit_options_test avboit_material_test avboit_order_test avboit_interface_test avboit_camera_test)
         set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/bin")
         foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
             set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_BINARY_DIR}/tests/bin")
@@ -175,7 +177,7 @@ if(BUILD_TESTING)
         set_tests_properties(${test} PROPERTIES LABELS "gpu" RUN_SERIAL TRUE
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/captures/${test}")
     endforeach()
-    set_tests_properties(smoke_coverage_replication viewer_options material_table submission_order interface_selection sample_camera viewer_help
+    set_tests_properties(volume_import_roundtrip smoke_coverage_replication viewer_options material_table submission_order interface_selection sample_camera viewer_help
         PROPERTIES LABELS "cpu")
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

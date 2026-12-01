@@ -62,8 +62,19 @@ def main():
             and len(relative.parts) > 1
         ):
             errors.append("Generated or unused directory: " + relative.as_posix())
-        if relative.as_posix() == "assets/textures/jangafx-smoke-q4.zip":
+        if relative.suffix == ".avol":
             # Only a Git LFS pointer may enter Git history for this published asset.
+            attr = subprocess.check_output(
+                ["git", "check-attr", "filter", "--", relative.as_posix()], cwd=ROOT
+            )
+            if not attr.rstrip().endswith(b": lfs"):
+                errors.append("Missing LFS tracking: " + relative.as_posix())
+            if subprocess.run(
+                ["git", "ls-files", "--error-unmatch", relative.as_posix()],
+                cwd=ROOT,
+                capture_output=True,
+            ).returncode:
+                continue
             pointer = subprocess.check_output(["git", "show", ":" + relative.as_posix()], cwd=ROOT)
             if not re.fullmatch(
                 rb"version https://git-lfs.github.com/spec/v1\noid sha256:[0-9a-f]{64}\nsize [0-9]+\n",

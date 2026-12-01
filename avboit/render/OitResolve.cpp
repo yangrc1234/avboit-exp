@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-#include "../shaders/VdbSlabGrid.h"
 #include "ResourceReuse.h"
 #include "OitResolve.h"
 #include "GpuScope.h"
@@ -19,14 +18,7 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
     m_proxyMark = nullptr;
     m_proxyStencil = nullptr;
     m_proxyCells = inputs.vdbProxyCells;
-    m_slabMesh = bool(inputs.slabVertex);
     m_classifyGroups = (m_proxyCells + 63) / 64;
-    if (m_slabMesh)
-    {
-        const auto &corners = inputs.cornerGrid;
-        unsigned clusters = (corners[0] / 2) * (corners[1] / 2) * (corners[2] / 2);
-        m_classifyGroups = (clusters + 7) / 8;
-    }
     m_brickQuadFirstIndex = inputs.brickQuadFirstIndex;
     m_brickMarch = bool(inputs.vdbBrickVertex);
     m_marchPipeline = nullptr;
@@ -216,12 +208,6 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
                 if (fullBricks && inputs.brickLowPixel)
                 {
                     auto lowLight = pipeline;
-                    if (m_slabMesh)
-                    {
-                        lowLight.VS = inputs.slabVertex;
-                        lowLight.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
-                        lowLight.renderState.depthStencilState.depthTestEnable = false;
-                    }
                     lowLight.PS = inputs.brickLowPixel;
                     m_brickLowPipeline = device->createGraphicsPipeline(lowLight, pass.framebuffer->getFramebufferInfo());
                 }
@@ -317,12 +303,6 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
                 if (material.computeVolume && inputs.brickLowPixel)
                 {
                     auto lowLight = p;
-                    if (m_slabMesh)
-                    {
-                        lowLight.VS = inputs.slabVertex;
-                        lowLight.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
-                        lowLight.renderState.depthStencilState.depthTestEnable = false;
-                    }
                     lowLight.PS = inputs.brickLowPixel;
                     m_brickLowPipeline = device->createGraphicsPipeline(lowLight, m_lowAccumulation.framebuffer->getFramebufferInfo());
                 }
@@ -395,7 +375,7 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
         for (auto texture : {m_numerator, m_denominator, m_totalTau, m_backNumerator})
             commands->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0));
     }
-    bool firstClassify = true, firstSlab = true;
+    bool firstClassify = true;
     auto drawPass = [&](bool low)
     {
         const auto &pass = low ? m_lowAccumulation : m_accumulation;
@@ -501,8 +481,7 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
                     AVBOIT_GPU_SCOPE(commands, "VDB classify bricks", firstClassify ? timing.classify : GpuTimingRoute{});
                     firstClassify = false;
                     const unsigned start = m_brickQuadFirstIndex;
-                    const unsigned args[] = {6, 0, start, 0, 0, m_slabMesh ? VDB_SLAB_INDEX_COUNT : 6u,
-                                             0, m_slabMesh ? start + 6u : start, 0, 0};
+                    const unsigned args[] = {6, 0, start, 0, 0, 6u, 0, start, 0, 0};
                     commands->writeBuffer(m_brickArgs, args, sizeof(args));
                     nvrhi::ComputeState cs;
                     cs.pipeline = m_classifyPipeline;
@@ -515,16 +494,14 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
                 AVBOIT_GPU_SCOPE(commands, "VDB classified brick draws");
                 state.indirectParams = m_brickArgs;
                 {
-                    AVBOIT_GPU_SCOPE(commands, m_slabMesh ? "VDB individual bricks" : "VDB classified high draw");
+                    AVBOIT_GPU_SCOPE(commands, "VDB classified high draw");
                     state.pipeline = low ? m_lowPipelines.at(draw.material) : m_accumulationPipelines.at(draw.material);
                     bindDraw();
                     commands->setPushConstants(&draw.firstVertex, sizeof(draw.firstVertex));
                     commands->drawIndexedIndirect(0);
                 }
                 {
-                    AVBOIT_GPU_SCOPE(commands, m_slabMesh ? "VDB view-plane slab meshes" : "VDB classified low draw",
-                                     m_slabMesh && firstSlab ? timing.slab : GpuTimingRoute{});
-                    if (m_slabMesh) firstSlab = false;
+                    AVBOIT_GPU_SCOPE(commands, "VDB classified low draw");
                     state.pipeline = m_brickLowPipeline;
                     bindDraw();
                     const unsigned lowActor = draw.firstVertex | 0x80000000u;
@@ -588,11 +565,6 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
     {
         AVBOIT_GPU_SCOPE(commands, "Full-resolution accumulation", timing.fullResolution);
         drawPass(false);
-    }
-    if (firstSlab && timing.slab)
-    {
-        timing.slab(true);
-        timing.slab(false);
     }
     if (firstClassify && timing.classify)
     {

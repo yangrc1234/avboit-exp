@@ -71,12 +71,11 @@ The papers and third-party repositories are references, not relicensed copies.
 `smoke.vdb`, distributed by the Academy Software Foundation / OpenVDB contributors
 under the [resource repository's CC BY 4.0 license](https://github.com/AcademySoftwareFoundation/openvdb-website/blob/master/LICENSE.txt).
 The cropped/resampled density and derived vertical light integral retain CC BY 4.0.
-See [source, hash and conversion](assets/textures/README.md). The optional offline
-converter uses the MIT `openvdb@0.5.1` JavaScript package; its code is not vendored.
+See [source, hash and conversion](assets/textures/README.md).
 
 ## JangaFX animated smoke
 
-`assets/textures/jangafx-smoke-q4.zip` contains the full 166-frame density sequence from JangaFX’s **High-Res Smoke Plume**, resampled to 128³ and 64³ sparse Q4 bricks with derived occlusion. The archive includes the original CC0 license. [JangaFX free VDBs](https://jangafx.com/software/embergen/download/free-vdb-animations) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+`assets/textures/jangafx-plume.avol` contains the full 166-frame density sequence from JangaFX’s **High-Res Smoke Plume**, resampled to 128³ and 64³ sparse Q4 bricks with derived occlusion. The original CC0 license is included in `licenses/JangaFX-CC0.txt`. [JangaFX free VDBs](https://jangafx.com/software/embergen/download/free-vdb-animations) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 
 ## Moment quantization
 
@@ -85,3 +84,5 @@ quantization/dequantization transform from the MBOIT authors (Cedrick Münsterma
 Stefan Krumpen, Reinhard Klein, Christoph Peters), released under CC0.
 See the [reference shader archive](https://momentsingraphics.de/Media/I3D2018/Muenstermann2018-MBOITCode.zip)
 and the author's [CC0 statement](https://momentsingraphics.de/MissingTMBOITCode.html).
+
+The native importer uses OpenVDB (MPL 2.0). [OpenVDB](https://www.openvdb.org/)

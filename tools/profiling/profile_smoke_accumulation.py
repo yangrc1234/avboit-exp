@@ -9,13 +9,15 @@ import subprocess
 import sys
 import numpy as np
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "avboit/tests"))
 from capture_utils import texture
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build/accumulation-audit"
 OUT.mkdir(exist_ok=True)
-SEQUENCE = ROOT / "build/jangafx-smoke/sequence128-4bit"
-if not (SEQUENCE / "sequence.txt").is_file():
+SEQUENCE = ROOT / "assets/textures/jangafx-plume.avol"
+if not SEQUENCE.is_file():
     raise SystemExit("Prepare the JangaFX 4-bit sequence; see docs/BAKED_SMOKE.zh-CN.md")
 summary = (
     json.loads((OUT / "summary.json").read_text())
@@ -35,7 +37,8 @@ def capture(camera, label, audit=0, extra=()):
         "--sponza",
         "--stress",
         "24",
-        "--vdb-mode", "actor",
+        "--vdb-mode",
+        "actor",
         "--smoke-sequence",
         str(SEQUENCE),
         "--smoke-frame",

@@ -6,9 +6,36 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import re
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def volume_dependencies(sdk):
+    deps = {}
+    for paragraph in (sdk.parent / "vcpkg/status").read_text(encoding="utf-8").split("\n\n"):
+        fields = dict(
+            line.split(": ", 1)
+            for line in paragraph.splitlines()
+            if ": " in line and not line.startswith(" ")
+        )
+        if fields.get("Architecture") != sdk.name or fields.get("Status") != "install ok installed":
+            continue
+        children = deps.setdefault(fields["Package"], set())
+        children.update(
+            re.split(r"[:\[ ]", d.strip())[0]
+            for d in fields.get("Depends", "").split(",")
+            if d.strip()
+        )
+    pending = ["openvdb"]
+    result = set()
+    while pending:
+        port = pending.pop()
+        if port not in result:
+            result.add(port)
+            pending.extend(deps[port] - result)
+    return sorted(result)
 
 
 def main():
@@ -32,6 +59,20 @@ def main():
         "bin/textures/frost-normal.dds": binaries / "textures/frost-normal.dds",
         "assets/textures/README.md": ROOT / "assets/textures/README.md",
     }
+    for name in ("jangafx-plume.avol", "smoke-probe.avol"):
+        files["bin/textures/" + name] = binaries / "textures" / name
+    files["licenses/JangaFX-CC0.txt"] = ROOT / "licenses/JangaFX-CC0.txt"
+    sdk = Path((args.build_dir / "volume-sdk.txt").read_text().strip())
+    files["bin/avboit_volume_import.dll"] = binaries / "avboit_volume_import.dll"
+    # vcpkg's app-local step stages the DLLs imported by the executable and its dependencies.
+    for path in (sdk / "bin").glob("*.dll"):
+        runtime = binaries / path.name
+        if runtime.is_file():
+            files["bin/" + path.name] = runtime
+    for port in volume_dependencies(sdk):
+        if port == "boost-uninstall":  # vcpkg metadata-only upgrade helper.
+            continue
+        files[f"licenses/vcpkg/{port}.txt"] = sdk / "share" / port / "copyright"
     for path in (ROOT / "docs").glob("*.md"):
         files["docs/" + path.name] = path
     notices = {

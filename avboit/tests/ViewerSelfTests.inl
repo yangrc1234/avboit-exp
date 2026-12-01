@@ -41,43 +41,44 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     {
         for (unsigned choice : {24u, JangaFxDemo})
         {
-            if (choice == JangaFxDemo && !std::filesystem::exists(JangaFxSequence() / "sequence.txt"))
+            if (choice == JangaFxDemo && !std::filesystem::exists(JangaFxSequence()))
                 continue;
             click(uiDemoCase);
             click(uiDemoChoices[choice]);
             if (CurrentDemoCase() != choice || selectedActor < 0 || !actors[selectedActor].vdb)
                 throw std::runtime_error("VDB preset did not create and select its actor");
             auto &state = *actors[selectedActor].vdb;
-            if (!state.playing || smokeFrames.empty())
+            if (!state.playing || volumeSequence.frames.empty())
                 throw std::runtime_error("VDB preset did not start playback");
             state.frame = 40.f;
             Animate(1.f / 60.f);
-            if (state.frame <= 40.f && smokeFrames.size() > 42)
+            if (state.frame <= 40.f && volumeSequence.frames.size() > 42)
                 throw std::runtime_error("VDB actor did not advance");
             state.playing = false;
             const float paused = state.frame;
             Animate(1.f / 60.f);
             if (state.frame != paused)
                 throw std::runtime_error("Paused VDB actor advanced");
-            state.frame = std::min(80.f, float(smokeFrames.size() - 1));
+            state.frame = std::min(80.f, float(volumeSequence.frames.size() - 1));
             if (choice == JangaFxDemo && SmokeShaderMode() == 4)
             {
                 const auto original = std::filesystem::path(state.asset);
-                if (std::filesystem::is_regular_file(original.parent_path() / "sequence64-4bit/sequence.txt"))
+                if (volumeSequence.lodCount == 2)
                 {
-                    chooseTab(0);
+                    chooseTab(2);
                     const float frame = state.frame;
                     const int selection = selectedActor;
                     for (unsigned grid : {64u, 128u})
                     {
                         click(uiHalfVoxel);
+                        click(uiVolumeLods[grid == 64 ? 1 : 0]);
                         if (selectedActor != selection || SmokePlayback().frame != frame || SmokePlayback().playing ||
-                            smokeFrames.front()[1] != grid || uploadedSmokeFrame != int(frame))
+                            volumeSequence.frames.front()[1] != grid || uploadedSmokeFrame != int(frame))
                             throw std::runtime_error("Actor voxel switch lost its grid, selection or playback position");
                     }
                 }
                 chooseTab(2);
-                for (auto mode : {VdbMode::Detailed, VdbMode::Slab, VdbMode::Smooth})
+                for (auto mode : {VdbMode::Detailed, VdbMode::Smooth})
                 {
                     click(uiVdbMode);
                     click(uiVdbModeChoices[int(mode)]);
@@ -91,8 +92,9 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
                     const float frame = SmokePlayback().frame;
                     click(uiQualityPresets[index]);
                     if (!MatchesQualityPreset(qualityPresets[index]) || SmokePlayback().frame != frame ||
-                        SmokePlayback().playing || transparency.Gaussian().Output()->getDesc().mipLevels != frostMipCount ||
-                        bool(directionalColumns.texture) != NeedColumns())
+                        SmokePlayback().playing ||
+                        transparency.Gaussian().Output()->getDesc().mipLevels != frostMipCount ||
+                        bool(volumeSequence.columns.texture) != NeedColumns())
                         throw std::runtime_error("Quality preset failed to apply or changed VDB playback");
                     if (index == 2)
                     {
@@ -356,7 +358,8 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     pump();
     if (frost == initialFrost)
         throw std::runtime_error("ImGui frost toggle failed");
-    chooseTab(1);
+    chooseTab(0);
+    click(uiFixtureControls);
     click(uiSmoke);
     if (showSmoke == initialSmoke || int(objectCount) != int(initialObjects) + (initialSmoke ? -8 : 8))
         throw std::runtime_error("ImGui fixture change did not apply immediately");
@@ -520,7 +523,7 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     for (unsigned choice : {0u, 1u, 18u, avboit::StressPresetCount, avboit::StressPresetCount + 1,
                             avboit::StressPresetCount + 2, GrenadeDemo, 24u, JangaFxDemo})
     {
-        if (choice == JangaFxDemo && !std::filesystem::exists(JangaFxSequence() / "sequence.txt"))
+        if (choice == JangaFxDemo && !std::filesystem::exists(JangaFxSequence()))
             continue;
         click(uiDemoCase);
         click(uiDemoChoices[choice]);
@@ -533,8 +536,8 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     }
     if (CurrentDemoCase() == JangaFxDemo)
     {
-        if (smokeFrames.size() != 166 || !SmokePlayback().playing || !SmokePlayback().loop || selectedActor < 0 ||
-            !actors[selectedActor].vdb)
+        if (volumeSequence.frames.size() != 166 || !SmokePlayback().playing || !SmokePlayback().loop ||
+            selectedActor < 0 || !actors[selectedActor].vdb)
             throw std::runtime_error("JangaFX preset must create a playing VDB actor");
         auto &playback = SmokePlayback();
         playback.frame = 40.f;
@@ -762,9 +765,9 @@ void NativeViewer::TestTemporalAA(nvrhi::IFramebuffer *framebuffer, bool capture
         for (unsigned frame = 0; frame < 48; ++frame)
         {
             // Headless rendering does not call Animate. Advance the smoke at a fixed rate.
-            if (bakedSmoke && !smokeFrames.empty())
-                SmokePlayback().frame =
-                    std::min(savedSmokeFrame + float(frame) * smokeFps / 60.f, float(smokeFrames.size() - 1));
+            if (bakedSmoke && !volumeSequence.frames.empty())
+                SmokePlayback().frame = std::min(savedSmokeFrame + float(frame) * volumeSequence.fps / 60.f,
+                                                 float(volumeSequence.frames.size() - 1));
             if (frame >= 40)
                 navigation.SetPose({startEye[0] + float(frame - 39) * .02f, startEye[1], startEye[2]}, heading,
                                    pitchAngle);

@@ -222,49 +222,6 @@ float3 InterpolateVolumeT(float2 uv, float z, inout VolumeTAnchors anchors)
     return lerp(anchors.lower, anchors.upper, saturate(coordinate - float(anchors.cell)));
 }
 #endif
-#if QUAD_T == 3
-uint LoadBrickDistance(uint index, uint tableWords)
-{
-    uint word = SmokeBricks[8 + tableWords + index / 4];
-    return (word >> (8 * (index & 3u))) & 255u;
-}
-
-// The leader selects a proven-empty box. Each lane intersects its own ray
-// with that same box, including at silhouettes and partial brick boundaries.
-float QuadEmptyBoxEnd(VolumeVaryings i, float2 uv, float rayZ, float z, uint leader, uint lane)
-{
-    uint3 size = SmokeVoxelSize();
-    uint3 grid = VdbBrickGrid();
-    float3 direction = WorldRay(uv) / rayZ;
-    float3 pos = VolumeLocal(i, Camera[0].xyz - i.center + direction * z) / (2. * i.extent) + .5;
-    float3 p = (pos * size - .5) * .25;
-    int3 cell = int3(clamp(floor(p), 0., float3(grid - 1)));
-    int3 anchor = QuadReadLaneAt(cell, leader);
-    uint d = 0;
-    if (lane == leader)
-    {
-        uint index = anchor.x + grid.x * (anchor.y + grid.y * anchor.z);
-        uint words = (grid.x * grid.y * grid.z + 1) / 2;
-        d = LoadBrickDistance(index, words);
-    }
-    d = QuadReadLaneAt(d, leader);
-    if (d == 0 || any(abs(cell - anchor) >= int(d)))
-        return z;
-
-    float3 v = VolumeLocal(i, direction) * size / (8. * i.extent);
-    int3 lo = anchor - int(d) + 1, hi = anchor + int(d);
-    float exitZ = 1e30;
-    [unroll] for (int axis = 0; axis < 3; ++axis)
-    {
-        // Edge bricks include the clamped fringe at the actor boundary.
-        if (v[axis] > 0. && hi[axis] < int(grid[axis]))
-            exitZ = min(exitZ, (hi[axis] - p[axis]) / v[axis]);
-        if (v[axis] < 0. && lo[axis] > 0)
-            exitZ = min(exitZ, (lo[axis] - p[axis]) / v[axis]);
-    }
-    return z + max(exitZ - 1e-5, 0.);
-}
-#endif
 
 #if VDB_NEAR_RAY_LOD
 #include "VdbSharedRay.hlsli"
@@ -401,20 +358,6 @@ VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
         // queries could change subsequent sample positions even in empty space.
         if (Camera[10].z == 1. && step < budget)
         {
-#if QUAD_T == 3
-            uint lane = (rasterPixel.x & 1u) + 2u * (rasterPixel.y & 1u);
-            bool needsProof = valid && z < stopZ && max(z, interval.x) >= recheckAt;
-            uint leader = uint(QuadMinimum(needsProof ? float(lane) : 4.));
-            if (leader < 4)
-            {
-                float boxEnd = QuadEmptyBoxEnd(i, uv, rayZ, max(z, interval.x), leader, lane);
-                if (needsProof && boxEnd > max(z, interval.x))
-                {
-                    emptyUntil = boxEnd;
-                    recheckAt = boxEnd;
-                }
-            }
-#endif
             // Reuse the conservative per-ray brick proof from the previous
             // block. Rays outside their actor/depth interval cannot contribute.
             float laneEmptyEnd = !valid || z >= stopZ ? end : max(interval.x, emptyUntil);

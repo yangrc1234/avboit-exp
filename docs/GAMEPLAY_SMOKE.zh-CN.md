@@ -85,7 +85,7 @@ CLI `--gameplay-grenade --smoke-shots 0|1|15` 提供固定的效果与性能捕�
 
 只在端点、半径、有效数量、slot 排列或 volume bounds 变化时重建。单纯强度随年龄衰减不重建；到期移除导致 slot 压缩时会重建。RenderDoc 与 GPU timer 中独立标记为 `Smoke capsule candidate LUT` / `smoke_trail_index`，计时包含参数上传与必要的 dispatch/资源转换。
 
-离线比较保留 CLI `--smoke-trail-reference`（原始逐条计数循环）、`--smoke-trail-rebuild`（每帧强制重建，用于测更新成本）、`--smoke-shot-radius`（米）。不在 ImGui 增加对比开关。运行 `avboit/tests/profile_smoke_trail_lut.py` 可复现 0/1/15 条、1 cm 细弹道及近距离对比，检查截图、accumulation 和光空间 tau 一致性。
+离线比较保留 CLI `--smoke-trail-reference`（原始逐条计数循环）、`--smoke-trail-rebuild`（每帧强制重建，用于测更新成本）、`--smoke-shot-radius`（米）。不在 ImGui 增加对比开关。运行 `tools/profiling/profile_smoke_trail_lut.py` 可复现 0/1/15 条、1 cm 细弹道及近距离对比，检查截图、accumulation 和光空间 tau 一致性。
 
 最终计数循环 reference 对比（RTX 3070、2560×1440、half-resolution、TAA、StablePowerState、60 帧中位数）：
 
