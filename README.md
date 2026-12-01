@@ -80,12 +80,13 @@ intersections with other objects. See the [implementation notes](docs/GLASS_SILH
 Requirements: Windows x64, Visual Studio 2022 with C++ tools and Windows SDK,
 CMake 3.18+, Python 3.9+, and a DX12 GPU.
 
+The build script installs OpenVDB through vcpkg. If it cannot find a full vcpkg checkout, it downloads one under the build directory and reuses it on subsequent builds.
+
 Build and start the default procedural scene:
 
 ```powershell
 git clone --recursive https://github.com/yangrc1234/avboit-exp.git
 cd avboit-exp
-vcpkg install openvdb:x64-windows --classic
 python build_native.py
 .\bin\avboit_viewer.exe
 ```

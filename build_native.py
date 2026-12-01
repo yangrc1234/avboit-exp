@@ -4,8 +4,97 @@
 import argparse
 import os
 from pathlib import Path
-import subprocess
 import shutil
+import subprocess
+import tempfile
+
+
+# This revision supplies the OpenVDB 12.0.0 port used by the importer.
+VCPKG_REVISION = "ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0"
+TOOLCHAIN = Path("scripts/buildsystems/vcpkg.cmake")
+
+
+def fetch_vcpkg(build):
+    deps = build / "_deps"
+    checkout = deps / ("vcpkg-" + VCPKG_REVISION[:12])
+    if not (checkout / TOOLCHAIN).is_file():
+        deps.mkdir(parents=True, exist_ok=True)
+        print("Downloading vcpkg for the native build...", flush=True)
+        with tempfile.TemporaryDirectory(dir=deps) as staging:
+            repo = Path(staging) / "vcpkg"
+            subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "fetch",
+                    "--depth=1",
+                    "https://github.com/microsoft/vcpkg.git",
+                    VCPKG_REVISION,
+                ],
+                cwd=repo,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=repo, check=True
+            )
+            try:
+                repo.rename(checkout)
+            except FileExistsError:
+                if not (checkout / TOOLCHAIN).is_file():
+                    raise
+    return checkout
+
+
+def prepare_openvdb(build, explicit_root, environment):
+    on_path = shutil.which("vcpkg")
+    candidates = (
+        [explicit_root]
+        if explicit_root
+        else [
+            environment.get("VCPKG_ROOT"),
+            environment.get("VCPKG_INSTALLATION_ROOT"),
+            Path(on_path).parent if on_path else None,
+        ]
+    )
+    for candidate in filter(None, candidates):
+        vcpkg = Path(candidate).resolve()
+        # Some Visual Studio installations only ship the manifest-mode frontend.
+        if (vcpkg / TOOLCHAIN).is_file() and (vcpkg / "ports/openvdb/portfile.cmake").is_file():
+            break
+    else:
+        if explicit_root:
+            raise SystemExit(
+                f"--vcpkg-root requires a vcpkg checkout with the OpenVDB port: {explicit_root}"
+            )
+        vcpkg = fetch_vcpkg(build)
+
+    environment["VCPKG_ROOT"] = str(vcpkg)
+    sdk = vcpkg / "installed/x64-windows"
+    if not all(
+        (sdk / path).is_file()
+        for path in (
+            "share/openvdb/vcpkg-cmake-wrapper.cmake",
+            "include/openvdb/openvdb.h",
+            "lib/openvdb.lib",
+            "bin/openvdb.dll",
+        )
+    ):
+        exe = vcpkg / "vcpkg.exe"
+        if not exe.is_file():
+            subprocess.run(
+                ["cmd", "/d", "/c", "bootstrap-vcpkg.bat", "-disableMetrics"],
+                cwd=vcpkg,
+                env=environment,
+                check=True,
+            )
+        print("Installing OpenVDB and its dependencies (x64-windows)...", flush=True)
+        subprocess.run(
+            [str(exe), "install", "openvdb:x64-windows", "--classic"],
+            cwd=vcpkg,
+            env=environment,
+            check=True,
+        )
+    return vcpkg
 
 
 def main():
@@ -13,7 +102,9 @@ def main():
     parser.add_argument(
         "--dxc", type=Path, help="Use installed DXC; otherwise ShaderMake downloads it"
     )
-    parser.add_argument("--vcpkg-root", type=Path, help="vcpkg installation containing OpenVDB")
+    parser.add_argument(
+        "--vcpkg-root", type=Path, help="Use this vcpkg checkout instead of automatic discovery"
+    )
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--jobs", type=int, default=8)
@@ -30,6 +121,7 @@ def main():
     root = Path(__file__).resolve().parent
     build = args.build_dir.resolve() if args.build_dir else root / "build"
     environment = {key.upper(): value for key, value in os.environ.items()}
+    environment.setdefault("VCPKG_MAX_CONCURRENCY", str(args.jobs))
     enabled = args.tests or args.cpu_tests
     configure = [
         "cmake",
@@ -43,17 +135,12 @@ def main():
         "x64",
         "-DBUILD_TESTING=" + ("ON" if enabled else "OFF"),
     ]
-    vcpkg = (
-        args.vcpkg_root
-        or environment.get("VCPKG_ROOT")
-        or environment.get("VCPKG_INSTALLATION_ROOT")
-    )
-    if not vcpkg and shutil.which("vcpkg"):
-        vcpkg = Path(shutil.which("vcpkg")).parent
-    if vcpkg:
-        configure.append(
-            "-DCMAKE_TOOLCHAIN_FILE=" + str(Path(vcpkg) / "scripts/buildsystems/vcpkg.cmake")
-        )
+    vcpkg = prepare_openvdb(build, args.vcpkg_root, environment)
+    configure += [
+        "-DCMAKE_TOOLCHAIN_FILE=" + str(vcpkg / TOOLCHAIN),
+        "-DVCPKG_INSTALLED_DIR=" + str(vcpkg / "installed"),
+        "-DVCPKG_TARGET_TRIPLET=x64-windows",
+    ]
     if args.dxc:
         configure += [
             "-DSHADERMAKE_FIND_COMPILERS=OFF",

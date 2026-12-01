@@ -44,12 +44,13 @@ README 中的 PNG 仅做无损格式转换，没有拼接或修图。
 
 需要 Windows x64、Visual Studio 2022 C++ 工具和 Windows SDK、CMake 3.18+、Python 3.9+、DX12 GPU。
 
+构建脚本会用 vcpkg 自动安装 OpenVDB。如果本机没有完整的 vcpkg，脚本会下载到构建目录，后续构建可直接复用。
+
 编译并启动默认程序化场景：
 
 ```powershell
 git clone --recursive https://github.com/yangrc1234/avboit-exp.git
 cd avboit-exp
-vcpkg install openvdb:x64-windows --classic
 python build_native.py
 .\bin\avboit_viewer.exe
 ```
