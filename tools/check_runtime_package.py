@@ -20,7 +20,18 @@ def main():
     fixtures = [
         [],
         ["--stress", "24", "--volume-lod", "0"],
-        ["--stress", "24", "--volume-lod", "1", "--smoke-sequence", "@plume"],
+        [
+            "--stress",
+            "24",
+            "--volume-lod",
+            "1",
+            "--smoke-sequence",
+            "@plume",
+            "--smoke-frame",
+            "80",
+            "--smoke-paused",
+            "--no-taa",
+        ],
         ["--sparse-blur", "--emissive-balls", "--no-smoke"],
         ["--fixed-z", "--depth-budget", "16", "--render-width", "641", "--render-height", "385"],
         ["--stress", "6", "--protect-background", "--background-threshold", ".1"],
@@ -59,7 +70,16 @@ def main():
                         (directory / "native-lut.rgba8").read_bytes(),
                     )
                 )
-            if results[0] != results[1]:
+            same_image = results[0][0] == results[1][0]
+            if "@plume" in fixture and not same_image:
+                # Classified bricks arrive in atomic-list order. Packed HDR blending rounds
+                # each addition, so two draws of the same frozen volume can differ slightly.
+                left = results[0][0].split(b"\n", 3)
+                right = results[1][0].split(b"\n", 3)
+                if left[:3] == right[:3] and len(left[3]) == len(right[3]):
+                    delta = bytes(abs(a - b) for a, b in zip(left[3], right[3]))
+                    same_image = max(delta) <= 12 and sum(delta) <= 0.05 * len(delta)
+            if not same_image or results[0][1] != results[1][1]:
                 raise AssertionError(f"Relocated image/LUT mismatch: {fixture}")
             print(f'Relocated image and LUT match: {fixture or "calibration"}', flush=True)
         result = subprocess.run(
