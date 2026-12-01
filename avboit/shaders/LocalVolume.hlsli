@@ -94,7 +94,6 @@ float2 VolumeSegment(uint cell, uint count, float2 interval)
     return float2(max(z.x, interval.x), min(z.y, interval.y));
 }
 // Optional imported density (R) and vertical optical-depth integral in UV units (G).
-#define SMOKE_FLOW_TIME Camera[2].w
 #include "BakedSmoke.hlsli"
 
 // Textured smoke has a single extinction coefficient. Analytic volumes may be chromatic.
@@ -111,7 +110,7 @@ float2 SampleVolumeData(VolumeVaryings i, float2 uv, float viewZ, float rayZ, fl
 {
     float3 world = Camera[0].xyz + WorldRay(uv) * (viewZ / rayZ);
     float3 local = VolumeLocal(i, world - i.center) / (2. * i.extent) + .5;
-    return SampleSmokeDensity(local, world, filterRandom);
+    return SampleSmokeDensity(local, filterRandom);
 }
 float VolumeEmptyRun(VolumeVaryings i, float2 uv, float z, float rayZ, out float recheckDistance)
 {

@@ -61,16 +61,8 @@ void AccumulateVolumeSegment(float2 segment, float sampleFraction, float rayZ, V
         if (SmokeStorageKind() != 0 && !ReferenceSampling)
         {
             // Keep roughly one density sample per crossed voxel on the fastest
-            // changing axis. Include the gameplay mask's spatial frequency.
-#if SPECIALIZED_VDB
-            float3 resolution = VdbFootprintSize;
-#else
-            uint mx, my, mz;
-            GameplaySmokeMask.GetDimensions(mx, my, mz);
-            if (SmokeStorageKind() >= 256)
-                mx = my = mz = SmokeBricks[1];
-            float3 resolution = max(float3(SmokeBricks[1], SmokeBricks[2], SmokeBricks[3]), float3(mx, my, mz));
-#endif
+            // changing axis of the density field.
+            float3 resolution = float3(SmokeVoxelSize());
             float3 delta =
                 abs(VolumeLocal(i, WorldRay(uv))) * ((segment.y - segment.x) / rayZ) / (2. * i.extent) * resolution;
             float footprint = max(delta.x, max(delta.y, delta.z));
@@ -104,7 +96,7 @@ void AccumulateVolumeSegment(float2 segment, float sampleFraction, float rayZ, V
     // Interpolate only the segment's mean visibility after density decoding.
     // Quad callers retain their existing block endpoints instead of keeping
     // three additional RGB endpoints alive throughout the density taps.
-#if QUAD_T && SMOKE_MODE < 6
+#if QUAD_T
     float3 meanT = lerp(beginT, endT, .5 * (tFraction.x + tFraction.y));
 #else
     float3 meanT = .5 * (beginT + endT);
@@ -440,7 +432,6 @@ VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
                 float split = clamp(interfaceZ, segment.x, segment.y);
                 float invRange = rcp(max(blockEnd - z, 1e-10));
                 uint filterSeed = seed ^ ((step + sub) * 0x85ebca6bu);
-#if SMOKE_MODE < 6
                 float beginFraction = saturate((segment.x - z) * invRange);
                 float endFraction = saturate((segment.y - z) * invRange);
                 float splitFraction = saturate((split - z) * invRange);
@@ -448,17 +439,6 @@ VolumeMarchResult ShadeVolumeQuad(VolumeVaryings i, bool halfResolution)
                                         filterSeed, float2(beginFraction, splitFraction));
                 AccumulateVolumeSegment(float2(split, segment.y), jitter, rayZ, i, true, true, uv, t0, t1, o, stats.y,
                                         filterSeed ^ 0xc2b2ae35u, float2(splitFraction, endFraction));
-#else
-                // Procedural gameplay smoke measures faster with endpoint RGB
-                // than with deferred interpolation. Specialize at PSO compile.
-                float3 beginT = lerp(t0, t1, saturate((segment.x - z) * invRange));
-                float3 endT = lerp(t0, t1, saturate((segment.y - z) * invRange));
-                float3 splitT = lerp(t0, t1, saturate((split - z) * invRange));
-                AccumulateVolumeSegment(float2(segment.x, split), jitter, rayZ, i, false, true, uv, beginT, splitT, o,
-                                        stats.y, filterSeed);
-                AccumulateVolumeSegment(float2(split, segment.y), jitter, rayZ, i, true, true, uv, splitT, endT, o,
-                                        stats.y, filterSeed ^ 0xc2b2ae35u);
-#endif
                 // Retire this ray immediately. Other lanes may still need the
                 // next block's shared lookup, including its broadcast leader.
                 if (ReachedLocalOpacity(o.totalTau))

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 #ifndef AVBOIT_BAKED_SMOKE
 #define AVBOIT_BAKED_SMOKE
-#include "SmokeTrails.hlsli"
 Texture3D<float2> VolumeDensity : register(t26);
 Buffer<uint> SmokeBricks : register(t33);
-Texture3D<float> GameplaySmokeMask : register(t34);
 
-// The asset selects the same storage permutation for camera and light rays.
+// Camera and shadow rays share the DDS and Q4 density samplers.
 // Mode 0 keeps runtime dispatch for the offline accumulation audit.
 #ifndef SMOKE_MODE
 #define SMOKE_MODE 0
@@ -19,7 +17,6 @@ cbuffer VdbSamplingConstants : register(b3)
     uint VdbPayloadOffset;
     uint3 VdbGrid;
     uint VdbActiveListOffset;
-    uint3 VdbFootprintSize;
     float VdbAmbientColumnScale;
 #if VDB_RAY_HULL || VDB_DIRECTIONAL_COLUMNS
     float4 VdbAxisLo, VdbAxisHi, VdbDiagonalLo, VdbDiagonalHi;
@@ -49,7 +46,10 @@ uint3 VdbBrickGrid()
 }
 uint VdbEntry(uint index)
 {
-    // The validated VDB file header is eight words, followed by packed uint16 indices.
+    // Small grids pack two indices per word. Larger grids use one 32-bit index per cell.
+    uint3 grid = VdbBrickGrid();
+    if (grid.x * grid.y * grid.z > 65535u)
+        return SmokeBricks[8 + index];
     return (SmokeBricks[8 + index / 2] >> ((index & 1) * 16)) & 65535;
 }
 uint SmokeStorageKind()
@@ -58,8 +58,6 @@ uint SmokeStorageKind()
     return 0; // Static DDS.
 #elif SMOKE_MODE == 4
     return 1; // Quantized bricks.
-#elif SMOKE_MODE >= 6
-    return (SMOKE_MODE - 5) * 256; // Gameplay dense / buffer / atlas.
 #else
     return SmokeBricks[0];
 #endif
@@ -98,71 +96,11 @@ float SampleSmokeFrame(uint index, uint localVoxel, float3 f, float3 filterRando
     uint packedRange = SmokeBricks[record];
     return lerp(f16tof32(packedRange & 65535), f16tof32(packedRange >> 16), value * (1. / 15.));
 }
-// All providers reconstruct the identical R8 density, including its feather.
-float SampleGameplayCoverage(float3 uv)
+float2 SampleSmokeDensity(float3 uv, float3 filterRandom = 0)
 {
-    if (SmokeStorageKind() == 256)
-        return GameplaySmokeMask.SampleLevel(LinearClamp, uv, 0);
-    uint n = SmokeBricks[1], grid = n / 8;
-    float3 p = clamp(uv * n - .5, 0., float(n - 1));
-    uint3 cell = uint3(p), brick = cell / 8, local = cell % 8;
-    uint entry = SmokeBricks[9 + brick.x + grid * (brick.y + grid * brick.z)];
-    if (entry < 2)
-        return float(entry);
-    uint record = entry - 2;
-    float3 f = frac(p);
-    if (SmokeStorageKind() == 768)
-    {
-        uint axis = SmokeBricks[5];
-        uint3 tile = uint3(record % axis, (record / axis) % axis, record / (axis * axis));
-        float3 atlasUV = (float3(tile * 9 + local) + f + .5) / float(SmokeBricks[6]);
-        return GameplaySmokeMask.SampleLevel(LinearClamp, atlasUV, 0);
-    }
-    float result = 0;
-    uint base = SmokeBricks[4] + record * 183;
-    [unroll] for (uint z = 0; z < 2; ++z)[unroll] for (uint y = 0; y < 2; ++y)[unroll] for (uint x = 0; x < 2; ++x)
-    {
-        uint3 c = local + uint3(x, y, z);
-        uint index = c.x + 9 * (c.y + 9 * c.z);
-        float value = float((SmokeBricks[base + index / 4] >> ((index % 4) * 8)) & 255u) / 255.;
-        float3 w = lerp(1. - f, f, float3(x, y, z));
-        result += value * w.x * w.y * w.z;
-    }
-    return result;
-}
-float2 SampleSmokeDensity(float3 uv, float3 world, float3 filterRandom = 0)
-{
-    if (SmokeStorageKind() >= 256)
-    {
-        if (any(uv < 0.) || any(uv > 1.))
-            return 0.;
-        // Authority controls coverage. Client detail is bounded by the filtered authority coverage.
-        float coverage = SampleGameplayCoverage(uv);
-        // 64^3 periodic interior with a wrapped border: continuous through frac seams.
-        // Visual advection only: the gameplay mask and radial envelope stay fixed.
-        // Shared phase across splat, camera integration and light-space MSM.
-        float phase = SMOKE_FLOW_TIME;
-        float3 flow = uv * 2.3 - phase * float3(.018, .032, -.012);
-        // Slowly evolving domain warp avoids rigid translation of the texture.
-        flow += .10 * sin(uv.yzx * 6.2831853 + phase * float3(.31, -.23, .27));
-        float3 detailUV = (frac(flow) * 64. + 1.) / 66.;
-        float detail = VolumeDensity.SampleLevel(LinearClamp, detailUV, 0).r;
-        // Subtractive erosion: preserve the gameplay mask, but allow visual holes.
-        // Radius follows the gameplay radius slider, independent of GPU layout.
-        float radiusCells = max(float(SmokeBricks[8]) / 1024., 1.);
-        float r = length((uv - .5) * float(SmokeBricks[1])) / radiusCells;
-        float baseDensity = saturate(1. - r * r);
-        float erosion = .45 * (1. - saturate(detail));
-        return float2(coverage * max(baseDensity - erosion, 0.) * 2.5 * SmokeTrailVisibility(world), 0.);
-    }
     if (SmokeStorageKind() == 0)
         return VolumeDensity.SampleLevel(LinearClamp, uv, 0);
-#if defined(ACCUMULATION_AUDIT) && (ACCUMULATION_AUDIT & 16)
-    float mask = 1.; // Only valid for the all-one gameplay mask benchmark.
-#else
-    float mask = GameplaySmokeMask.SampleLevel(LinearClamp, uv, 0);
-#endif
-    if (mask <= 0. || any(uv < 0.) || any(uv > 1.))
+    if (any(uv < 0.) || any(uv > 1.))
         return 0.;
     uint3 size = SmokeVoxelSize();
     float3 p = clamp(uv * size - .5, 0., float3(size - 1));
@@ -171,15 +109,10 @@ float2 SampleSmokeDensity(float3 uv, float3 world, float3 filterRandom = 0)
     uint localVoxel = local.x + 5 * local.y + 25 * local.z;
     float3 f = frac(p);
     float value = SampleSmokeFrame(index, localVoxel, f, filterRandom);
-    return float2(value * mask, 0.);
+    return float2(value, 0.);
 }
 bool SmokeBrickPresent(uint3 brick)
 {
-    if (SmokeStorageKind() >= 256)
-    {
-        uint grid = SmokeBricks[1] / 8;
-        return SmokeBricks[9 + brick.x + grid * (brick.y + grid * brick.z)] != 0;
-    }
     uint3 grid = VdbBrickGrid();
     uint index = brick.x + grid.x * (brick.y + grid.y * brick.z);
     return VdbEntry(index) != 0;
@@ -190,13 +123,12 @@ bool SmokeBrickPresent(uint3 brick)
 float SmokeEmptyRun(float3 uv, float3 direction, out float recheckDistance)
 {
     recheckDistance = 0.;
-    bool gameplay = SmokeStorageKind() >= 256;
-    if (gameplay ? SmokeBricks[7] == 0 : SmokeStorageKind() == 0)
+    if (SmokeStorageKind() == 0)
         return 0.;
     float3 size = SmokeVoxelSize();
     float3 p = clamp(uv * size - .5, 0., size - 1.), d = direction * size;
-    int brickSize = gameplay ? 8 : 4;
-    int3 cell = int3(floor(p / float(brickSize))), grid = gameplay ? (int3(size) + 7) / 8 : int3(VdbBrickGrid());
+    const int brickSize = 4;
+    int3 cell = int3(floor(p / float(brickSize))), grid = int3(VdbBrickGrid());
     int3 step = int3(d.x >= 0 ? 1 : -1, d.y >= 0 ? 1 : -1, d.z >= 0 ? 1 : -1);
     float distance = 0.;
     [loop] for (uint n = 0; n < 64; ++n)

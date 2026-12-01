@@ -23,16 +23,16 @@ void VolumeSequence::Read(const std::filesystem::path &directory, unsigned reque
         reader.ReadFrame(lod, data);
         const unsigned grid = data[1] / 4;
         const unsigned cells = grid * grid * grid;
-        const unsigned payload = 8 + (cells + 1) / 2;
-        if (data[4] != 8 || data[5] != payload || (data.size() - payload) % 17)
-            throw std::runtime_error("Invalid Q4 brick table");
+        const unsigned payload = BrickTableEnd(cells);
+        if (data[4] != 8 || data[5] != payload || (data.size() - payload) % Q4BrickWords)
+            throw std::runtime_error("Invalid density brick table");
         avboit::VdbRayHull hull;
         auto densityLo = hull.axisLo, densityHi = hull.axisHi;
         std::vector<uint32_t> activeIds;
         for (uint64_t j = 0; j < cells; ++j)
         {
-            uint32_t index = (data[8 + j / 2] >> ((j & 1) * 16)) & 65535;
-            if (uint64_t(data[5]) + uint64_t(index) * 17 > data.size())
+            uint32_t index = cells > 65535 ? data[8 + j] : (data[8 + j / 2] >> ((j & 1) * 16)) & 65535;
+            if (uint64_t(data[5]) + uint64_t(index) * Q4BrickWords > data.size())
                 throw std::runtime_error("Invalid smoke brick index");
             if (index)
             {
@@ -40,7 +40,8 @@ void VolumeSequence::Read(const std::filesystem::path &directory, unsigned reque
                     activeIds.push_back(uint32_t(j));
                 hull.IncludeBrick(j, data.data() + 1);
 
-                hull.IncludeDensity(j, data.data() + 1, data.data() + data[5] + (index - 1) * 17, densityLo, densityHi);
+                hull.IncludeDensity(j, data.data() + 1, data.data() + data[5] + (index - 1) * Q4BrickWords, densityLo,
+                                    densityHi);
             }
         }
         hull.axisLo = densityLo;

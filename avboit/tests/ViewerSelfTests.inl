@@ -506,10 +506,9 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     // Scene changes intentionally rebuild geometry; test them after the resource
     // identity and image round-trip checks for quality-only changes.
     const auto savedStress = stressPreset;
-    const bool savedGrenade = gameplayGrenade, savedBaked = bakedSmoke;
+    const bool savedBaked = bakedSmoke;
     const auto savedSequencePath = smokeSequencePath;
     const auto savedPlayback = SmokePlayback();
-    const bool savedSmokeMask = smokeMask;
     const float savedStepSize = volumeStepSize;
     const float savedExtinction = initialVolumeExtinction;
     const bool savedSphere = glassSphere, savedRgb = rgbGlass, savedBalls = emissiveBalls, savedSmoke = showSmoke;
@@ -521,7 +520,7 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     pump();
     pump();
     for (unsigned choice : {0u, 1u, 18u, avboit::StressPresetCount, avboit::StressPresetCount + 1,
-                            avboit::StressPresetCount + 2, GrenadeDemo, 24u, JangaFxDemo})
+                            avboit::StressPresetCount + 2, 24u, JangaFxDemo})
     {
         if (choice == JangaFxDemo && !std::filesystem::exists(JangaFxSequence()))
             continue;
@@ -529,10 +528,6 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
         click(uiDemoChoices[choice]);
         if (CurrentDemoCase() != choice || rebuildRequested)
             throw std::runtime_error("ImGui scene preset did not apply immediately");
-        if (choice == GrenadeDemo && (!gameplayGrenade || bakedSmoke || stressPreset != 24 || localVolumes.empty()))
-            throw std::runtime_error("Gameplay grenade must load directly from its scene entry");
-        if (choice == 24 && gameplayGrenade)
-            throw std::runtime_error("Gameplay grenade leaked into VDB scene");
     }
     if (CurrentDemoCase() == JangaFxDemo)
     {
@@ -554,9 +549,7 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     }
     smokeSequencePath = savedSequencePath;
     initialSmokePlayback = savedPlayback;
-    smokeMask = savedSmokeMask;
     volumeStepSize = savedStepSize;
-    gameplayGrenade = savedGrenade;
     bakedSmoke = savedBaked;
     initialVolumeExtinction = savedExtinction;
     stressPreset = savedStress;

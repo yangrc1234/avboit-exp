@@ -154,12 +154,8 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
             desc.addItem(nvrhi::BindingSetItem::Texture_SRV(37, m_cornerLight));
         if (additive && inputs.volumeDensity)
             desc.addItem(nvrhi::BindingSetItem::Texture_SRV(26, inputs.volumeDensity));
-        if (additive && inputs.smokeTrails)
-            desc.addItem(nvrhi::BindingSetItem::TypedBuffer_SRV(35, inputs.smokeTrails))
-                .addItem(nvrhi::BindingSetItem::Texture_SRV(36, inputs.smokeTrailCandidates));
         if (additive && inputs.smokeBricks)
-            desc.addItem(nvrhi::BindingSetItem::TypedBuffer_SRV(33, inputs.smokeBricks))
-                .addItem(nvrhi::BindingSetItem::Texture_SRV(34, inputs.gameplaySmokeMask));
+            desc.addItem(nvrhi::BindingSetItem::TypedBuffer_SRV(33, inputs.smokeBricks));
         if (additive && inputs.smokeSampling)
             desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(3, inputs.smokeSampling))
                 .addItem(nvrhi::BindingSetItem::Texture_SRV(38, inputs.smokeVisibility));

@@ -38,7 +38,7 @@ void MarchVdbLodPhase(uint width, float maxRadius, VolumeVaryings actor, float2 
 {
     float rayZ = max(dot(WorldRay(rayUv), Camera[3].xyz), 1e-6);
     float3 delta = WorldRay(pixelUv) / pixelRayZ - WorldRay(rayUv) / rayZ;
-    float radiusPerZ = length(VolumeLocal(actor, delta) * VdbFootprintSize / (2. * actor.extent));
+    float radiusPerZ = length(VolumeLocal(actor, delta) * VdbSize / (2. * actor.extent));
     // Use the actual distance to each pair's (off-center) representative.
     float depthLimit = maxRadius / max(QuadMaximum(radiusPerZ), 1e-8);
     uint rank = width == 4 ? lane : lane / 2;

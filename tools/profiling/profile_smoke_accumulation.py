@@ -51,7 +51,6 @@ def capture(camera, label, audit=0, extra=()):
         "--volume-half-res",
         "--volume-extinction",
         "6",
-        "--no-smoke-mask",
         "--spot-intensity",
         "0",
         "--sun-intensity",
@@ -104,14 +103,13 @@ def capture(camera, label, audit=0, extra=()):
             "no-opaque-shadow",
             "no-shadows",
             "cheap-msm-solve",
-            "no-mask",
             "baseline-repeat",
             "no-spot-math",
         ):
             assert hashes["total-tau"] == ref["total-tau"], "Density must stay identical"
             assert hashes["denominator"] == ref["denominator"], "March/T must stay identical"
-        if label in ("no-mask", "baseline-repeat"):
-            assert hashes == ref, "All-one mask removal must be output-identical"
+        if label == "baseline-repeat":
+            assert hashes == ref, "Repeated baseline must be output-identical"
     if label == "coarse-no-lighting":
         coarse = summary[f"cam{camera}-coarse-baseline"]["hashes"]
         for field in ("lut", "total-tau", "denominator"):
@@ -154,7 +152,6 @@ for camera in (10, 11):
         ("no-msm", 2),
         ("no-opaque-shadow", 4),
         ("one-density-tap", 8),
-        ("no-mask", 16),
         ("constant-density-unlit", 33),
     ):
         capture(camera, label, audit)

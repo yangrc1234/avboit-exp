@@ -30,9 +30,6 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     volumeInputs.volumeDensity = inputs.volumeDensity;
     volumeInputs.smokeBricks = inputs.smokeBricks;
     volumeInputs.smokeSampling = inputs.smokeSampling;
-    volumeInputs.smokeTrails = inputs.smokeTrails;
-    volumeInputs.smokeTrailCandidates = inputs.smokeTrailCandidates;
-    volumeInputs.gameplaySmokeMask = inputs.gameplaySmokeMask;
     volumeInputs.linear = inputs.linear;
     volumeInputs.vertexRange = inputs.transparentRange;
     volumeInputs.opaqueColorDepth = inputs.opaqueColorDepth;
@@ -101,9 +98,6 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     oitInputs.volumeDensity = inputs.volumeDensity;
     oitInputs.smokeBricks = inputs.smokeBricks;
     oitInputs.smokeSampling = inputs.smokeSampling;
-    oitInputs.smokeTrails = inputs.smokeTrails;
-    oitInputs.smokeTrailCandidates = inputs.smokeTrailCandidates;
-    oitInputs.gameplaySmokeMask = inputs.gameplaySmokeMask;
     oitInputs.directionalColumns = inputs.directionalColumns;
     oitInputs.smokeVisibility = inputs.smokeVisibility;
     oitInputs.volumeLights = inputs.volumeLights;

@@ -24,16 +24,12 @@
 #include "sample/SceneLoader.h"
 #include "sample/DonutSceneHost.h"
 #include "sample/SampleCamera.h"
-#include "sample/SmokeTrails.h"
-#include "sample/SmokeTrailLut.h"
 #include "debug/GpuProfiler.h"
 #include "debug/StablePowerState.h"
 #include "sample/FixtureGeometry.h"
 #include "sample/StressFixtures.h"
 #include "sample/ViewerUi.h"
 #include "sample/ViewerOptions.h"
-#include "sample/SmokeCoverage.h"
-#include "sample/SmokeGpuBricks.h"
 #include "sample/VdbRayHull.h"
 #include "sample/DirectionalColumns.h"
 #include "sample/TemporalAA.h"
@@ -86,11 +82,10 @@ class NativeViewer : public app::IRenderPass
     bool occupancyGrid = true;
     nvrhi::BufferHandle occupancySettings;
     std::array<ImVec2, 3> uiBackgroundChoices;
-    static constexpr unsigned GrenadeDemo = avboit::StressPresetCount + 3;
-    static constexpr unsigned JangaFxDemo = GrenadeDemo + 1;
+    static constexpr unsigned JangaFxDemo = avboit::StressPresetCount + 3;
     std::string demoAssetError;
     // Public demos are deliberately separate from the CLI regression fixture IDs.
-    static constexpr std::array<unsigned, 12> DemoChoices = {0,
+    static constexpr std::array<unsigned, 11> DemoChoices = {0,
                                                              1,
                                                              18,
                                                              avboit::StressPresetCount,
@@ -99,7 +94,6 @@ class NativeViewer : public app::IRenderPass
                                                              22,
                                                              24,
                                                              JangaFxDemo,
-                                                             GrenadeDemo,
                                                              32,
                                                              34};
     std::array<ImVec2, JangaFxDemo + 1> uiDemoChoices;
@@ -187,15 +181,8 @@ class NativeViewer : public app::IRenderPass
     nvrhi::IBuffer *masks = nullptr, *warp = nullptr, *extinction = nullptr, *physicalMasks = nullptr;
     nvrhi::ITexture *lut = nullptr;
     nvrhi::TextureHandle opaque, depth;
-    nvrhi::TextureHandle frostNormal, volumeDensity, gameplaySmokeMask;
-    bool volumeDensityGameplay = false;
-    nvrhi::BufferHandle smokeBricks, smokeTrailBuffer, smokeSampling;
-    avboit::SmokeTrails smokeTrails;
-    avboit::SmokeTrailLut smokeTrailLut;
-    bool smokeTrailReference = false, smokeTrailRebuild = false;
-    bool autoSmokeShots = false;
-    float smokeShotRadius = .45f, smokeShotLifetime = 2.f, smokeShotsPerSecond = 5.f, smokeShotTimer = 0.f;
-    unsigned smokeShotSequence = 0;
+    nvrhi::TextureHandle frostNormal, volumeDensity;
+    nvrhi::BufferHandle smokeBricks, smokeSampling;
     bool vdbRayHull = false;
     std::filesystem::path smokeSequencePath;
     unsigned requestedVolumeLod = 0;
@@ -204,6 +191,9 @@ class NativeViewer : public app::IRenderPass
     std::string importStatus;
     std::filesystem::path importedAsset;
     bool volumeReloadRequested = false;
+    avboit::VolumeImportOptions importOptions;
+    avboit::VolumeSourceInfo importSourceInfo;
+    std::filesystem::path importSource;
     int importLods = 2;
     float importFps = 60.f;
     bool importZUp = false;
@@ -257,19 +247,16 @@ class NativeViewer : public app::IRenderPass
         {
             uint32_t size[3], payloadOffset;
             uint32_t grid[3], activeListOffset;
-            uint32_t footprintSize[3];
             float ambientColumnScale;
+            uint32_t padding[3];
             avboit::VdbRayHull rayHull;
             float columnScale;
             uint32_t directionalGi, directionalDirect;
         } constants{};
-        const auto &mask = gameplaySmokeMask->getDesc();
-        const uint32_t maskSize[] = {mask.width, mask.height, mask.depth};
         for (unsigned axis = 0; axis < 3; ++axis)
         {
             constants.size[axis] = frame[axis + 1];
             constants.grid[axis] = (constants.size[axis] + 3) / 4;
-            constants.footprintSize[axis] = std::max(constants.size[axis], maskSize[axis]);
         }
         constants.ambientColumnScale = smokeAo ? volumeSequence.ambientScale : 0.f;
         constants.directionalGi = UseDirectionalGi();
@@ -282,15 +269,7 @@ class NativeViewer : public app::IRenderPass
         commands->writeBuffer(smokeSampling, &constants, sizeof(constants));
     }
 
-    bool gameplayGrenade = false;
-    float grenadeRadius = 40.f;
-    float smokeFlowTime = 0.f, smokeFlowSpeed = 1.f;
-    bool smokeFlowPlaying = true;
-    int grenadeStorage = 0;
-    bool grenadeSkip = false;
-    size_t grenadePacketBytes = 0;
-    avboit::SmokeCoverage grenadeAuthority, grenadeReplica;
-    bool bakedSmoke = false, smokeMask = true, smokeDoorOpen = true;
+    bool bakedSmoke = false;
     nvrhi::SamplerHandle frostSampler;
     nvrhi::ITexture *numerator = nullptr, *denominator = nullptr, *totalTau = nullptr;
     nvrhi::ITexture *backNumerator = nullptr;
@@ -412,7 +391,7 @@ class NativeViewer : public app::IRenderPass
         camera = {
             {{eye[0], eye[1], eye[2], cubic ? (cubicTrilinear ? 2.f : 1.f) : 0.f},
              {right[0], right[1], right[2], float(frost)},
-             {up[0], up[1], up[2], gameplayGrenade ? smokeFlowTime : time},
+             {up[0], up[1], up[2], time},
              {forward[0], forward[1], forward[2], 1.f},
              {sigmaCeiling, float(maxBlurMip), float(sparseBlur), float(hardwareDepth)},
              {-.05f / 79.95f, 4.f / 79.95f, .05f, 80.f},
@@ -594,8 +573,6 @@ class NativeViewer : public app::IRenderPass
     {
         // Must match BakedSmoke.hlsli. The asset format is invariant for the draw;
         // do not retain unrelated providers in its PSO.
-        if (gameplayGrenade)
-            return 6u + unsigned(grenadeStorage);
         if (volumeSequence.frames.empty())
             return 1; // Static DDS.
         return 4;     // Sparse Q4 animation.
@@ -964,19 +941,10 @@ class NativeViewer : public app::IRenderPass
         smokeSequencePath = path;
         initialSmokePlayback.playing = play;
     }
-    void SetGameplayGrenade(bool value, int storage, bool skip)
-    {
-        gameplayGrenade = value;
-        smokeFlowTime = time;
-        grenadeStorage = storage;
-        grenadeSkip = skip;
-    }
-    void SetBakedSmoke(bool enabled, bool mask, bool door, bool ao)
+    void SetBakedSmoke(bool enabled, bool ao)
     {
         bakedSmoke = enabled;
         smokeAo = ao;
-        smokeMask = mask;
-        smokeDoorOpen = door;
     }
     std::filesystem::path ActiveVolumeAsset() const
     {
@@ -986,7 +954,7 @@ class NativeViewer : public app::IRenderPass
     void CreateBakedSmokeResources()
     {
         auto device = GetDevice();
-        const bool usesSequence = !gameplayGrenade && bakedSmoke && (stressPreset == 24 || stressPreset == 25);
+        const bool usesSequence = bakedSmoke && (stressPreset == 24 || stressPreset == 25);
         // Validate a replacement before releasing the last working set of GPU resources.
         volumeSequence = usesSequence ? avboit::VolumeSequence::Load(ActiveVolumeAsset(), requestedVolumeLod,
                                                                      vdbMode == VdbMode::VertexLow)
@@ -1016,43 +984,6 @@ class NativeViewer : public app::IRenderPass
         size_t maxWords = 8;
         for (const auto &frame : volumeSequence.frames)
             maxWords = std::max(maxWords, frame.size());
-        unsigned size = gameplayGrenade ? 80 : 32;
-        std::vector<uint8_t> mask(size * size * size, 255);
-        // CPU stand-in for gameplay coverage: a dividing wall with a doorway.
-        // UVs match this single smoke actor; production supplies its own coverage transform.
-        if (smokeMask && !gameplayGrenade)
-            for (unsigned z = 0; z < size; ++z)
-                for (unsigned y = 0; y < size; ++y)
-                    for (unsigned x = 0; x < size; ++x)
-                    {
-                        bool wall = x >= 14 && x <= 17;
-                        bool doorway = y < 22 && z >= 11 && z <= 20;
-                        if ((wall && !(smokeDoorOpen && doorway)) || (!smokeDoorOpen && x > 17))
-                            mask[x + size * (y + size * z)] = 0;
-                    }
-        if (gameplayGrenade)
-        {
-            // No invisible test wall in the visual demo; production provides scene collision coverage.
-            auto next = avboit::MakeGrenadeCoverage(true, grenadeRadius, grenadeAuthority.revision + 1, 80, false);
-            next.cellMm = 100;
-            next.originMm = {-4000, useSponza ? -2000 : -4000, 7000};
-            auto packet =
-                next.Encode(grenadeAuthority.revision && next.SameGrid(grenadeAuthority) ? &grenadeAuthority : nullptr);
-            if (!grenadeReplica.Apply(packet))
-                throw std::runtime_error("Smoke replica rejected authority update");
-            grenadePacketBytes = packet.size();
-            grenadeAuthority = std::move(next);
-            mask = grenadeReplica.Expand();
-            avboit::FeatherSmokeCoverage(mask, size, 2);
-            avboit::SmokeGpuBricks gpu(mask, size, unsigned(grenadeStorage), grenadeSkip, grenadeRadius);
-            data = std::move(gpu.words);
-            mask = std::move(gpu.texture);
-            size = gpu.textureSize;
-            printf("Gameplay GPU mode %d skip %d: %u mixed, %zu buffer B, %zu texture B\n", grenadeStorage, grenadeSkip,
-                   gpu.mixed, data.size() * 4, mask.size());
-            printf("Gameplay smoke revision %u: %zu bricks, %zu packet bytes\n", grenadeReplica.revision,
-                   grenadeReplica.bricks.size(), grenadePacketBytes);
-        }
         smokeSampling = nullptr;
         if (!volumeSequence.frames.empty())
             smokeSampling = device->createBuffer(nvrhi::BufferDesc()
@@ -1063,18 +994,8 @@ class NativeViewer : public app::IRenderPass
                                                    .setKeepInitialState(true));
         maxWords = std::max(maxWords, data.size());
         smokeBricks = Buffer(unsigned(maxWords * 4), nvrhi::Format::R32_UINT, false, "Smoke hierarchy");
-        gameplaySmokeMask = device->createTexture(nvrhi::TextureDesc()
-                                                      .setWidth(size)
-                                                      .setHeight(size)
-                                                      .setDepth(size)
-                                                      .setDimension(nvrhi::TextureDimension::Texture3D)
-                                                      .setFormat(nvrhi::Format::R8_UNORM)
-                                                      .setInitialState(nvrhi::ResourceStates::ShaderResource)
-                                                      .setKeepInitialState(true)
-                                                      .setDebugName("Gameplay smoke coverage"));
         commands->open();
         commands->writeBuffer(smokeBricks, data.data(), data.size() * 4);
-        commands->writeTexture(gameplaySmokeMask, 0, 0, mask.data(), size, size * size);
         commands->close();
         device->executeCommandList(commands);
         device->waitForIdle();
@@ -1267,48 +1188,6 @@ class NativeViewer : public app::IRenderPass
         }
     }
     void SetVolumeScattering(int octaves) { volumeScattering.octaves = octaves; }
-    void FireSmokeShot(bool aimAtSmoke = false)
-    {
-        if (!gameplayGrenade)
-            return;
-        auto start = navigation.Eye(), direction = navigation.Forward();
-        F3 end;
-        for (unsigned c = 0; c < 3; ++c)
-            end[c] = start[c] + direction[c] * 30.f;
-        if (aimAtSmoke)
-        {
-            auto volume =
-                std::find_if(localVolumes.begin(), localVolumes.end(), [](const auto &v) { return v.textured; });
-            if (volume == localVolumes.end())
-                return;
-            // Deterministic spread across the cloud; the first bullet crosses its centre.
-            float angle = float(smokeShotSequence) * 2.39996323f;
-            float spread = smokeShotSequence % 15 == 0 ? 0.f : 1.5f;
-            auto right = navigation.Right(), up = navigation.Up();
-            F3 target = volume->center;
-            for (unsigned c = 0; c < 3; ++c)
-                target[c] += spread * (std::cos(angle) * right[c] + std::sin(angle) * up[c]);
-            // Extend through the cloud. This demo has no bullet collision query.
-            for (unsigned c = 0; c < 3; ++c)
-                end[c] = start[c] + 2.f * (target[c] - start[c]);
-        }
-        smokeTrails.Add(start, end, smokeShotRadius, smokeShotLifetime);
-        ++smokeShotSequence;
-    }
-    void SetSmokeTrailComparison(bool reference, bool rebuild)
-    {
-        smokeTrailReference = reference;
-        smokeTrailRebuild = rebuild;
-    }
-    void SetSmokeShotPreview(unsigned count, float radius = -1.f)
-    {
-        if (radius > 0.f)
-            smokeShotRadius = radius;
-        smokeTrails.Clear();
-        smokeShotSequence = 0;
-        for (unsigned i = 0; i < std::min(count, avboit::SmokeTrails::Capacity); ++i)
-            FireSmokeShot(true);
-    }
     void SetInitialVolumeExtinction(float value) { initialVolumeExtinction = value; }
     void SetDirectionalLighting(bool direct, bool gi, float intensity)
     {
@@ -1342,8 +1221,6 @@ class NativeViewer : public app::IRenderPass
     {
         if (bakedSmoke && stressPreset == 24 && smokeSequencePath == JangaFxSequence())
             return JangaFxDemo;
-        if (gameplayGrenade && (stressPreset == 24 || stressPreset == 25))
-            return GrenadeDemo;
         if (stressPreset == 0 && glassSphere)
             return avboit::StressPresetCount + (sphereRoughness > 0 ? 1u : 0u);
         if (stressPreset == 10 && vfx && vfxMode == 2)
@@ -1356,8 +1233,6 @@ class NativeViewer : public app::IRenderPass
         {
         case JangaFxDemo:
             return "JangaFX / animated VDB smoke";
-        case GrenadeDemo:
-            return "Gameplay smoke grenade";
         case 0:
             return "Glass and smoke";
         case 1:
@@ -1391,13 +1266,13 @@ class NativeViewer : public app::IRenderPass
             demoAssetError = "JangaFX asset not installed: " + JangaFxSequence().string();
             return;
         }
-        smokeTrails.Clear();
-        autoSmokeShots = false;
-        smokeShotSequence = 0;
+
+
+
         useDefaultVolumeStep = true;
-        gameplayGrenade = index == GrenadeDemo;
-        smokeFlowTime = 0.f;
-        stressPreset = gameplayGrenade || index == JangaFxDemo ? 24 : (index < avboit::StressPresetCount ? index : 0);
+
+
+        stressPreset = index == JangaFxDemo ? 24 : (index < avboit::StressPresetCount ? index : 0);
         // Scene content must not leak from the previous demo.
         bakedSmoke = index == 24 || index == JangaFxDemo;
         requestedVolumeLod = 0;
@@ -1406,11 +1281,8 @@ class NativeViewer : public app::IRenderPass
         initialSmokePlayback.frame = index == JangaFxDemo ? 40.f : 0.f;
         initialSmokePlayback.loop = true;
         if (index == JangaFxDemo)
-        {
-            smokeMask = false;
             sceneGlassPanes = false;
-        }
-        initialVolumeExtinction = gameplayGrenade || index == JangaFxDemo ? 6.f : -1.f;
+        initialVolumeExtinction = index == JangaFxDemo ? 6.f : -1.f;
         const unsigned sphereCase = avboit::StressPresetCount, shockCase = sphereCase + 2;
         glassSphere = index == sphereCase || index == sphereCase + 1;
         rgbGlass = glassSphere;
@@ -1420,7 +1292,7 @@ class NativeViewer : public app::IRenderPass
             sceneGlassPanes = false; // Sphere presets remain isolated; UI toggles are independent.
         sphereRoughness = index == sphereCase + 1 ? .55f : 0.f;
         calibrationBoard = glassSphere;
-        emissiveBalls = index != 17 && index != 34 && index != JangaFxDemo && !gameplayGrenade;
+        emissiveBalls = index != 17 && index != 34 && index != JangaFxDemo;
         emissiveFront = false;
         showSmoke = true;
         vfx = index == shockCase;
@@ -1719,14 +1591,6 @@ class NativeViewer : public app::IRenderPass
                 }
                 if (ImGui::CollapsingHeader("Volumes", ImGuiTreeNodeFlags_DefaultOpen))
                 {
-                    if (gameplayGrenade)
-                    {
-                        bool changed = ImGui::Combo("GPU coverage storage", &grenadeStorage,
-                                                    "Dense R8\0Brick R8 buffer\0Brick R8 atlas\0");
-                        changed |= ImGui::Checkbox("Gameplay brick skipping", &grenadeSkip);
-                        if (changed)
-                            rebuildRequested = preserveMaterialsOnRebuild = true;
-                    }
                     if (ImGui::Checkbox("Half-resolution local volumes", &lowResolutionVolumes))
                     {
                         rebuildRequested = true;
@@ -2102,19 +1966,16 @@ class NativeViewer : public app::IRenderPass
             frostSampler = device->createSampler(
                 nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Wrap));
         }
-        if (volumeDensityGameplay != gameplayGrenade)
-            volumeDensity = nullptr;
         if ((stressPreset == 24 || stressPreset == 25) && !volumeDensity)
         {
             engine::TextureCache cache(device, fs, nullptr);
             auto path = app::GetDirectoryWithExecutable() /
-                        (gameplayGrenade ? "textures/smoke-noise.dds" : "textures/smoke-volume.dds");
+                        "textures/smoke-volume.dds";
             commands->open();
             auto loaded = cache.LoadTextureFromFile(path, false, nullptr, commands);
             if (!loaded || !loaded->texture)
                 throw std::runtime_error("Cannot load volume density: " + path.string());
             volumeDensity = loaded->texture;
-            volumeDensityGameplay = gameplayGrenade;
             commands->close();
             device->executeCommandList(commands);
             device->waitForIdle();
@@ -2126,8 +1987,6 @@ class NativeViewer : public app::IRenderPass
             volumeStepSize = SmokeShaderMode() == 4 ? avboit::SamplingFor(vdbBudget).stepMeters : .5f;
         profiler.Initialize(device, detailedProfiling, profilingEnabled);
         cameraBuffer = Buffer(sizeof(camera), nvrhi::Format::RGBA32_FLOAT, false, "Camera and material controls");
-        smokeTrailLut.Create(device, Shader("main", nvrhi::ShaderType::Compute, "shaders/SmokeTrailLut.hlsl"));
-        smokeTrailBuffer = smokeTrailLut.capsules;
         bounds = {{{float(Width), float(Height), float(volumeScale * 8), 64}},
                   {{1.f / (float(Width) / Height * .57735027f), 1.f / .57735027f, .05f, 80}},
                   {{1, 0, 0, 0}}};
@@ -2260,12 +2119,7 @@ class NativeViewer : public app::IRenderPass
         localVolumeRecords.clear();
         for (auto volume : fixture.volumes)
         {
-            if (gameplayGrenade && volume.textured)
-            {
-                volume.extent = {4.f, 4.f, 4.f};
-                volume.center = {0.f, useSponza ? .25f : 0.f, 11.f};
-            }
-            if (!gameplayGrenade && bakedSmoke && volume.textured)
+            if (bakedSmoke && volume.textured)
             {
                 // The baked sequence has a fixed cubic simulation domain. The
                 // legacy smoke DDS is a tall plume; do not reuse its 1:2:1 scale.
@@ -2502,7 +2356,7 @@ class NativeViewer : public app::IRenderPass
         using D = nvrhi::BindingSetDesc;
         volumeLighting.Create(device, Shader("main", nvrhi::ShaderType::Compute, "shaders/VolumeShadow.hlsl"),
                               volumeDensity, linear, unsigned(localVolumes.size()), donutScene != nullptr && !UseColumns(), smokeBricks,
-                              gameplaySmokeMask, smokeTrailBuffer, smokeTrailLut.candidates, smokeSampling);
+                              smokeSampling);
         if (donutScene)
             donutScene->SetVolumeLighting(volumeLighting);
         avboit::TransparencyInputs inputs;
@@ -2522,13 +2376,13 @@ class NativeViewer : public app::IRenderPass
             inputs.vdbRaySpacing = vdbQuarterReference ? 2u : 1u;
         }
         const bool brickMarch = PhysicalBrickSelected() && SupportsVdbPixelBounds(false);
-        if (brickMarch || (vdbProxyStencil && lowResolutionVolumes && !vdbCompute && !gameplayGrenade &&
+        if (brickMarch || (vdbProxyStencil && lowResolutionVolumes && !vdbCompute &&
                            !volumeSequence.frames.empty()))
         {
             const bool singleBrick = brickMarch;
             if (singleBrick)
             {
-                printf("Physical Q4 bricks: %s resolution, %s lighting\n", lowResolutionVolumes ? "half" : "full",
+                printf("Physical VDB bricks: %s resolution, %s lighting\n", lowResolutionVolumes ? "half" : "full",
                        vdbMode == VdbMode::VertexLow  ? "vertex Low / single draw"
                        : vdbMode == VdbMode::Smooth   ? "Smooth"
                        : vdbMode == VdbMode::Detailed ? "Detailed"
@@ -2576,11 +2430,8 @@ class NativeViewer : public app::IRenderPass
         inputs.volumeDensity = volumeDensity;
         inputs.smokeBricks = smokeBricks;
         inputs.smokeSampling = smokeSampling;
-        inputs.smokeTrails = smokeTrailBuffer;
-        inputs.smokeTrailCandidates = smokeTrailLut.candidates;
-        inputs.gameplaySmokeMask = gameplaySmokeMask;
         inputs.directionalColumns = NeedColumns() ? volumeSequence.columns.texture.Get() : nullptr;
-        inputs.smokeVisibility = smokeVisibility ? smokeVisibility : gameplaySmokeMask;
+        inputs.smokeVisibility = smokeVisibility ? smokeVisibility : volumeDensity;
         inputs.volumeLights = volumeLighting.lights;
         inputs.regularLightDepth = donutScene ? donutScene->ShadowTexture() : volumeLighting.fallbackDepth.Get();
         inputs.lightMoments = volumeLighting.moments;
@@ -2753,8 +2604,6 @@ class NativeViewer : public app::IRenderPass
         navigation.Key(key, scancode, action, mods);
         if (action == GLFW_PRESS)
         {
-            if (key == GLFW_KEY_F && (!ImGui::GetCurrentContext() || !ImGui::GetIO().WantCaptureKeyboard))
-                FireSmokeShot();
             if (key == GLFW_KEY_B)
                 cubic = !cubic;
             if (key == GLFW_KEY_G)
@@ -2810,20 +2659,6 @@ class NativeViewer : public app::IRenderPass
                     SmokePlayback().playing = false;
             }
         }
-        if (gameplayGrenade && smokeFlowPlaying)
-            smokeFlowTime += std::min(elapsed, .1f) * smokeFlowSpeed;
-        smokeTrails.Tick(elapsed);
-        if (gameplayGrenade && autoSmokeShots)
-        {
-            smokeShotTimer += std::min(elapsed, .1f);
-            while (smokeShotTimer >= 1.f / smokeShotsPerSecond)
-            {
-                smokeShotTimer -= 1.f / smokeShotsPerSecond;
-                FireSmokeShot(true);
-            }
-        }
-        else
-            smokeShotTimer = 0;
         if (animate)
             time += std::min(elapsed, .1f);
         navigation.Tick(elapsed, keyboardCaptured || actorGizmo.Active(), mouseCaptured || actorGizmo.Active());
@@ -2883,34 +2718,6 @@ class NativeViewer : public app::IRenderPass
                 UpdateCamera();
             }
             {
-                AVBOIT_GPU_SCOPE(commands, "Smoke capsule candidate LUT",
-                                 profiler.Route(commands, Stage::SmokeTrailIndex));
-                F3 low = {1e30f, 1e30f, 1e30f}, high = {-1e30f, -1e30f, -1e30f};
-                bool anyVolume = false;
-                for (const auto &volume : localVolumes)
-                {
-                    if (!volume.textured)
-                        continue;
-                    anyVolume = true;
-                    auto basis = avboit::RotationBasis(volume.rotation);
-                    for (unsigned axis = 0; axis < 3; ++axis)
-                    {
-                        float extent = 0;
-                        for (unsigned j = 0; j < 3; ++j)
-                            extent += std::abs(basis[j][axis]) * volume.extent[j];
-                        low[axis] = std::min(low[axis], volume.center[axis] - extent);
-                        high[axis] = std::max(high[axis], volume.center[axis] + extent);
-                    }
-                }
-                if (!anyVolume)
-                {
-                    low = {0, 0, 0};
-                    high = {1, 1, 1};
-                }
-                auto trails = gameplayGrenade ? smokeTrails.Pack() : avboit::SmokeTrails::GpuData{};
-                smokeTrailLut.Record(commands, trails, low, high, smokeTrailReference, smokeTrailRebuild);
-            }
-            {
                 AVBOIT_GPU_SCOPE(commands, "Shadow", profiler.Route(commands, Stage::Shadow));
                 if (donutScene)
                 {
@@ -2933,7 +2740,7 @@ class NativeViewer : public app::IRenderPass
                         shadowVolumes.push_back(localVolumes[i]);
                 }
                 volumeLighting.Record(commands, donutScene ? donutScene->LightingData() : avboit::VolumeLightData{},
-                                      shadowVolumes, smokeFlowTime, volumeScattering);
+                                      shadowVolumes, volumeScattering);
                 // The current shadow casters, alpha masks and directional-light matrix
                 // are static. Camera motion and transparent fixtures do not invalidate
                 // this map. Init/scene rebuilding always resets shadowDirty.
@@ -3086,7 +2893,7 @@ class NativeViewer : public app::IRenderPass
     void CaptureVdbMotion(nvrhi::IFramebuffer *framebuffer)
     {
         if (SmokeShaderMode() != 4 || volumeSequence.frames.size() < 2)
-            throw std::runtime_error("VDB motion preview requires an animated Q4 sequence");
+            throw std::runtime_error("VDB motion preview requires an animated VDB sequence");
         const auto eye = navigation.Eye();
         const auto forward = navigation.Forward();
         const float heading = std::atan2(forward[0], forward[2]);
@@ -3378,25 +3185,31 @@ int main(int argc, const char **argv)
         {
             if (argc < 4)
                 throw std::invalid_argument("Expected --import-vdb INPUT.vdb OUTPUT.avol");
-            unsigned size = 128, lods = 2;
-            float fps = 60.f;
-            bool zUp = false;
+            avboit::VolumeImportOptions settings;
             for (int i = 4; i < argc; ++i)
             {
-                std::string key = argv[i];
+                const std::string key = argv[i];
                 if (key == "--z-up")
-                    zUp = true;
-                else if (key == "--size" && i + 1 < argc)
-                    size = std::stoul(argv[++i]);
+                    settings.zUp = true;
+                else if ((key == "--extent" || key == "--origin") && i + 3 < argc)
+                {
+                    int *values = key == "--extent" ? settings.extent : settings.origin;
+                    for (int axis = 0; axis < 3; ++axis)
+                        values[axis] = std::stoi(argv[++i]);
+                }
+                else if (key == "--downsample" && i + 1 < argc)
+                    settings.downsample = std::stoi(argv[++i]);
                 else if (key == "--lods" && i + 1 < argc)
-                    lods = std::stoul(argv[++i]);
+                    settings.lods = std::stoul(argv[++i]);
                 else if (key == "--fps" && i + 1 < argc)
-                    fps = std::stof(argv[++i]);
+                    settings.fps = std::stof(argv[++i]);
                 else
                     throw std::invalid_argument("Unknown or incomplete import option: " + key);
             }
-            avboit::ImportVdb(argv[2], argv[3], size, lods, fps, zUp);
-            printf("Saved %s\n", argv[3]);
+            avboit::ImportVdb(argv[2], argv[3], settings);
+            avboit::VolumeAssetReader asset(argv[3]);
+            printf("Saved %s (%u frames, Q4 %u^3, %u LODs, %.2f MiB)\n", argv[3], asset.header.frames,
+                   asset.header.size, asset.header.lods, std::filesystem::file_size(argv[3]) / 1048576.0);
             return 0;
         }
         options = avboit::ParseViewerOptions(argc, argv);
@@ -3408,7 +3221,8 @@ int main(int argc, const char **argv)
     }
     if (options.help)
     {
-        printf("%s\n  --import-vdb FRAME.vdb OUTPUT.avol [--size 128 --lods 2 --fps 60 --z-up]\n",
+        printf("%s\n  --import-vdb FRAME.vdb OUTPUT.avol --extent X Y Z [--origin X Y Z] [--downsample 1|2|4] "
+               "[--lods 2 --fps 60 --z-up]\n",
                avboit::ViewerHelp());
         return 0;
     }
@@ -3511,8 +3325,7 @@ int main(int argc, const char **argv)
         viewer.SetFlattenShell(o.flattenShell);
         viewer.SetMagazineOrdering(o.magazineOrdering, o.groupWeightStrength, o.groupDepthRange);
         viewer.SetMagazineNeighbours(o.magazineNeighbours);
-        viewer.SetGameplayGrenade(o.gameplayGrenade, o.grenadeStorage, o.grenadeSkip);
-        viewer.SetBakedSmoke(o.bakedSmoke, o.smokeMask, o.smokeDoorOpen, o.smokeAo);
+        viewer.SetBakedSmoke(o.bakedSmoke, o.smokeAo);
         viewer.SetSmokeAnimation(o.smokeFrame, o.smokeSequencePath, o.playSmoke, o.volumeLod);
         viewer.SetVolumeMarch(o.volumeStepSpecified, o.volumeStepSize, o.volumeLowT, o.volumeStepScale, o.volumeMaxSteps, o.volumeEarlyOut);
         viewer.SetCalibration(o.calibrationBoard, o.emissiveGain);
@@ -3522,8 +3335,6 @@ int main(int argc, const char **argv)
         { viewer.Configure(o.cubic, o.frost, o.sponza, o.vfx, o.behind, o.fullBlur, preset, o.sigmaLimit); };
         configureCamera(o.cameraPreset);
         viewer.Init();
-        viewer.SetSmokeTrailComparison(o.smokeTrailReference, o.smokeTrailRebuild);
-        viewer.SetSmokeShotPreview(o.smokeShots, o.smokeShotRadius);
         printf("Renderer initialized\n");
 
         std::unique_ptr<avboit::ViewerUi> gui;

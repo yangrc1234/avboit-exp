@@ -7,7 +7,7 @@
 - 输出 2560×1440，烟雾 half-resolution accumulation（1280×720），coherent upsample 单独计时。
 - Sponza stress 24，JangaFX Smoke_Plume_01，128³、4-bit sparse bricks，固定第 60 帧、单帧采样。
 - camera preset 10：靠近烟雾；11：烟雾内部。extinction=6，sun=6，spot=0。
-- gameplay mask 是全一，但原 shader 仍会读取该贴图。TAA 开启。
+- 此历史采集使用全一 gameplay mask；当前版本已移除该贴图及其采样。TAA 开启。
 - 主实验步长 0.1 m，低 T 步长倍率 4，最大 256 步；另测默认 0.5 m。
 - 每个进程预热 30 帧、记录 60 帧 GPU timestamp 的中位数。捕获和读回在计时之外。
 - 总计 36 组结果。近景基线复测偏差约 0.5%，内部视角约 4.3%；小于这类波动的差异不做强结论。
@@ -34,7 +34,7 @@
 
 ### 密度查询
 
-每段根据跨越体素的 footprint 选 1/2/4 个查询位置；每个位置还要读取 gameplay mask、brick indirection 和量化范围，并手工解码八个体素完成三线性插值。
+该采集版本每段根据跨越体素的 footprint 选 1/2/4 个查询位置；每个位置还要读取 gameplay mask、brick indirection 和量化范围，并手工解码八个体素完成三线性插值。
 
 近景只去掉光照为 2.803 ms，进一步把密度替换成常数为 1.183 ms。内部对应 3.318 → 1.008 ms。这个差值包含密度相关坐标、tap 选择、mask、解码、插值和分支变化，不是仅八次 buffer load 的成本。常数密度也会改变零密度返回路径，因此只是消融证据，不是独立的模块计时。
 
@@ -87,7 +87,7 @@ python tools/profiling/profile_smoke_accumulation.py --coarse
 
 输出在 `build/accumulation-audit/`：每组 command.json、run.log、GPU timestamp CSV、最终画面，以及 summary.json（中位数、P10/P90、校验哈希）。大体积临时原始贴图检查后删除。
 
-审计模式：1 无光照；2 无 MSM；4 无 opaque shadow；6 无两类阴影；8 单次密度查询；16 无 gameplay mask 查询；33 常数密度且无光照；65 固定步长无光照且循环内 T=1；128 移除零强度 spotlight 的计算；256 简化 moment 求解。正常模式为 0。
+审计模式：1 无光照；2 无 MSM；4 无 opaque shadow；6 无两类阴影；8 单次密度查询；33 常数密度且无光照；65 固定步长无光照且循环内 T=1；128 移除零强度 spotlight 的计算；256 简化 moment 求解。正常模式为 0。
 
 脚本检查所有 accumulation 输出有限且非负，所有变体的 extinction/T-LUT 哈希相同。改变光照的变体和移除全一 mask 的变体还检查 tau/denominator 一致；移除全一 mask 和基线复测检查所有 accumulation 输出逐字节一致。CLI 禁止 T 消融搭配自适应步长/LUT skip，禁止诊断 PSO 与 STF 混用。
 

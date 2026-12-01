@@ -41,7 +41,7 @@ void BuildSceneActors(unsigned emissiveFirst, unsigned emissiveEnd)
                  : kind == 1              ? "Smoke card"
                  : kind == 4              ? "Glass sphere"
                                           : "Glass";
-        if (kind == 6 && bakedSmoke && !gameplayGrenade)
+        if (kind == 6 && bakedSmoke)
         {
             a.vdb = initialSmokePlayback;
             a.vdb->asset = (smokeSequencePath.empty() ? app::GetDirectoryWithExecutable() / "textures/smoke-probe.avol"
@@ -424,36 +424,82 @@ void DrawVolumeImport(avboit::VdbPlayback &actor)
     {
         importStatus = volumeImportJob.get();
         if (!importStatus.empty()) importedAsset.clear();
-        else importStatus = "Converted " + importedAsset.filename().string();
+        else
+        {
+            std::error_code ec;
+            auto bytes = std::filesystem::file_size(importedAsset, ec);
+            char suffix[64]{};
+            if (!ec)
+                snprintf(suffix, sizeof(suffix), " (%.2f MiB on disk)", bytes / 1048576.0);
+            importStatus = "Converted " + importedAsset.filename().string() + suffix;
+        }
     }
+    ImGui::BeginDisabled(volumeImportJob.valid());
+    if (ImGui::Button("Select VDB sequence..."))
+    {
+        const auto source = VolumeDialog(true, false);
+        if (!source.empty())
+        {
+            char error[1024]{};
+            importedAsset.clear();
+            importStatus.clear();
+            importSource.clear();
+            if (avboit::InspectVolumeSource(source.c_str(), &importSourceInfo, error, sizeof(error)))
+                importSource = source;
+            else
+                importStatus = error;
+        }
+    }
+    if (!importSource.empty())
+        ImGui::TextWrapped("%s | %u source frames, %.2f MiB on disk", importSource.filename().string().c_str(),
+                           importSourceInfo.frames, importSourceInfo.bytes / 1048576.0);
+    ImGui::InputInt3("Source domain origin", importOptions.origin);
+    ImGui::InputInt3("Source domain size (voxels)", importOptions.extent);
+    int reduction = importOptions.downsample == 4 ? 2 : importOptions.downsample == 2 ? 1 : 0;
+    if (ImGui::Combo("Base density resolution", &reduction, "Source\0Half\0Quarter\0"))
+        importOptions.downsample = 1 << reduction;
     ImGui::SliderInt("LOD count", &importLods, 1, 4);
     ImGui::SliderFloat("Playback FPS", &importFps, 1.f, 120.f, "%.0f");
     ImGui::Checkbox("Source Z up", &importZUp);
-    ImGui::BeginDisabled(volumeImportJob.valid());
-    if (ImGui::Button("Convert VDB frames..."))
+    importOptions.lods = importLods;
+    const unsigned side = avboit::ImportGridSize(importOptions);
+    if (side)
     {
-        auto first = VolumeDialog(true, false);
-        auto output = first.empty() ? std::filesystem::path{} : VolumeDialog(false, true);
+        for (unsigned lod = 0; lod < importOptions.lods; ++lod)
+            ImGui::Text("Q4 LOD %u: %u x %u x %u", lod, side >> lod, side >> lod, side >> lod);
+        if (!importSource.empty())
+            ImGui::TextWrapped("Output upper bound (all bricks occupied): %.2f MiB for %u frames",
+                               avboit::MaxImportBytes(side, importOptions.lods, importSourceInfo.frames) / 1048576.0,
+                               importSourceInfo.frames);
+    }
+    else
+        ImGui::TextWrapped("Enter a valid source domain. The output grid supports up to 512 voxels per axis.");
+    ImGui::BeginDisabled(importSource.empty() || !side);
+    if (ImGui::Button("Convert to Q4..."))
+    {
+        const auto output = VolumeDialog(false, true);
         if (!output.empty())
         {
             importedAsset = output;
+            importOptions.fps = importFps;
+            importOptions.zUp = importZUp;
             importStatus = "Converting density frames...";
-            volumeImportJob =
-                std::async(std::launch::async,
-                           [first, output, lods = importLods, fps = importFps, zUp = importZUp]() -> std::string
-                           {
-                               try
-                               {
-                                   avboit::ImportVdb(first, output, 128, lods, fps, zUp);
-                                   return {};
-                               }
-                               catch (const std::exception &e)
-                               {
-                                   return e.what();
-                               }
-                           });
+            volumeImportJob = std::async(std::launch::async,
+                                         [first = importSource, output, options = importOptions]() -> std::string
+                                         {
+                                             try
+                                             {
+                                                 avboit::ImportVdb(first, output, options);
+                                                 return {};
+                                             }
+                                             catch (const std::exception &e)
+                                             {
+                                                 return e.what();
+                                             }
+                                         });
         }
     }
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
     ImGui::TextWrapped("%s", importStatus.c_str());
     if (!volumeImportJob.valid() && !importedAsset.empty() && ImGui::Button("Use imported volume"))
@@ -486,39 +532,6 @@ void DrawVolumeLod()
         }
         ImGui::EndCombo();
     }
-}
-void DrawGrenadeProperties()
-{
-    ImGui::Checkbox("Flow animation", &smokeFlowPlaying);
-    ImGui::SliderFloat("Flow speed", &smokeFlowSpeed, 0.f, 3.f, "%.2fx");
-    if (ImGui::Button("Reset flow"))
-    {
-        smokeFlowTime = 0.f;
-        if (temporalAA)
-            temporalAA->Invalidate();
-    }
-    float radiusMetres = grenadeRadius * .1f;
-    if (ImGui::SliderFloat("Spread radius", &radiusMetres, .4f, 4.f, "%.1f m"))
-    {
-        grenadeRadius = radiusMetres * 10.f;
-        rebuildRequested = preserveMaterialsOnRebuild = true;
-    }
-    ImGui::TextWrapped("Unobstructed gameplay coverage. Scene collision is not simulated.");
-    ImGui::Separator();
-    ImGui::TextUnformatted("Bullet smoke interaction");
-    ImGui::Checkbox("Auto fire through smoke", &autoSmokeShots);
-    ImGui::SliderFloat("Shots per second", &smokeShotsPerSecond, 1.f, 15.f, "%.1f");
-    ImGui::SliderFloat("Capsule radius (m)", &smokeShotRadius, .05f, 1.f, "%.2f");
-    ImGui::SliderFloat("Recovery time (s)", &smokeShotLifetime, .2f, 5.f, "%.1f");
-    if (ImGui::Button("Shoot through centre"))
-        FireSmokeShot(false);
-    ImGui::SameLine();
-    if (ImGui::Button("15 shot burst"))
-        SetSmokeShotPreview(15);
-    if (ImGui::Button("Clear bullet trails"))
-        smokeTrails.Clear();
-    ImGui::Text("Active capsules: %u / 15. F: shoot along camera forward.", smokeTrails.Count());
-    ImGui::TextWrapped("World-space visual clearing; demo bullets are not collision-clipped.");
 }
 
 // Rebuilding fixture geometry changes numeric IDs. Match retained actors by rest pose
@@ -651,8 +664,6 @@ void DrawActorEditor()
     if (ImGui::Button("Reset all transforms"))
         for (unsigned i = 0; i < actors.size(); ++i)
             ResetActor(i);
-    if (gameplayGrenade && a.type == avboit::ActorType::Transparent && materials.entries[a.material].kind == 6)
-        DrawGrenadeProperties();
     if (a.vdb)
     {
         ImGui::SeparatorText("VDB animation");
@@ -694,11 +705,7 @@ void DrawActorEditor()
         }
         if (seek && temporalAA)
             temporalAA->Invalidate();
-        bool changed = ImGui::Checkbox("Gameplay coverage mask", &smokeMask);
-        if (smokeMask)
-            changed |= ImGui::Checkbox("Doorway open", &smokeDoorOpen);
-        if (changed)
-            rebuildRequested = preserveMaterialsOnRebuild = true;
+
     }
     ImGui::Separator();
     using Type = avboit::ActorType;

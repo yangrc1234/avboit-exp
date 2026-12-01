@@ -10,7 +10,7 @@ namespace avboit
 {
 void VolumeLighting::Create(nvrhi::IDevice *device, nvrhi::IShader *shader, nvrhi::ITexture *density,
                             nvrhi::ISampler *sampler, unsigned capacity, bool enabled, nvrhi::IBuffer *bricks,
-                            nvrhi::ITexture *mask, nvrhi::IBuffer *smokeTrails, nvrhi::ITexture *smokeTrailCandidates, nvrhi::IBuffer *smokeSampling)
+                            nvrhi::IBuffer *smokeSampling)
 {
     m_resolution = enabled && capacity ? 256 : 1;
     lights = device->createBuffer(nvrhi::BufferDesc()
@@ -68,9 +68,6 @@ void VolumeLighting::Create(nvrhi::IDevice *device, nvrhi::IShader *shader, nvrh
         .addItem(B::TypedBuffer_SRV(32, m_volumes))
         .addItem(B::Texture_SRV(26, density))
         .addItem(B::TypedBuffer_SRV(33, bricks))
-        .addItem(B::Texture_SRV(34, mask))
-        .addItem(B::TypedBuffer_SRV(35, smokeTrails))
-        .addItem(B::Texture_SRV(36, smokeTrailCandidates))
         .addItem(B::Sampler(0, sampler))
         .addItem(B::Texture_UAV(0, moments))
         .addItem(B::Texture_UAV(1, opticalDepth));
@@ -84,8 +81,7 @@ void VolumeLighting::Create(nvrhi::IDevice *device, nvrhi::IShader *shader, nvrh
 }
 
 void VolumeLighting::Record(nvrhi::ICommandList *commands, VolumeLightData data,
-                            const std::vector<StressVolume> &volumes, float smokeFlowTime,
-                            VolumeScatteringSettings scattering)
+                            const std::vector<StressVolume> &volumes, VolumeScatteringSettings scattering)
 {
     using namespace donut::math;
     std::vector<std::array<float, 4>> casters;
@@ -99,7 +95,6 @@ void VolumeLighting::Record(nvrhi::ICommandList *commands, VolumeLightData data,
         casters.push_back({basis[1][0], basis[1][1], basis[1][2], 0});
     }
     data[38][0] = float(volumes.size());
-    data[38][1] = smokeFlowTime; // Same density phase as the camera extinction and accumulation passes.
     data[39] = {float(scattering.octaves), scattering.contribution, scattering.attenuation, 0};
     // Test all world-space casters, including off-camera ones. Conservative
     // clip-plane rejection avoids missing shadows from volumes across a plane.

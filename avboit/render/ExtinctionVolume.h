@@ -20,9 +20,8 @@ struct ExtinctionInputs
     nvrhi::BufferHandle frostWorkMask, frostRectangles;
     nvrhi::BufferRange vertexRange;
     nvrhi::TextureHandle opaqueColorDepth;
-    nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity, gameplaySmokeMask;
-    nvrhi::BufferHandle smokeBricks, smokeTrails, smokeSampling;
-    nvrhi::TextureHandle smokeTrailCandidates;
+    nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity;
+    nvrhi::BufferHandle smokeBricks, smokeSampling;
     nvrhi::SamplerHandle linear;
     ExtinctionShaders shaders;
     std::vector<MaterialShaders> materialShaders;

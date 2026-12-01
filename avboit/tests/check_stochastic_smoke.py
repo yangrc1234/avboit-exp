@@ -38,7 +38,6 @@ def capture(name, camera, stochastic, temporal=False):
         "--volume-half-res",
         "--volume-extinction",
         "6",
-        "--no-smoke-mask",
         "--spot-intensity",
         "0",
         "--sun-intensity",

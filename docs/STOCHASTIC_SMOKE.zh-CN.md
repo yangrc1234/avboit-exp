@@ -11,7 +11,7 @@ FP16 和 4-bit 均支持；原始 DDS 路径保持硬件过滤。
 
 每个 pixel/frame/step/segment/subtap 使用散列生成三维随机数，与射线位置 jitter
 分开。N、A、totalTau、BackN 共用同一随机密度；每步沿射线的 1/2/4 子采样不变。
-Extinction splat、T-LUT、MSM 和 gameplay mask 保持原过滤。
+Extinction splat、T-LUT 和 MSM 保持原过滤。
 双帧模式仍插值两帧密度；本次性能对照使用单帧。
 
 随机密度的期望等于量化资产的三线性密度，但 resolve 包含指数和除法，TAA 包含

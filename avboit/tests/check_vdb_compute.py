@@ -39,7 +39,6 @@ def capture(name, flags, *, sponza=True, packed=False):
         "1",
         "--volume-extinction",
         "6",
-        "--no-smoke-mask",
         "--camera-preset",
         "10",
         *([] if packed else ["--accum-half", "--composition-half"]),

@@ -57,13 +57,8 @@ struct ViewerOptions
     float sphereRoughness = 0, planarIor = 1.3f, sphereIor = 1.5f, refractionStrength = 1;
     float sunIntensity = 2.f, spotIntensity = 80.f;
     bool volumeShadows = true;
-    bool gameplayGrenade = false, grenadeSkip = false;
-    int grenadeStorage = 0;
-    unsigned smokeShots = 0; // Deterministic capsule preview, 0..15.
-    float smokeShotRadius = .45f;
-    bool smokeTrailReference = false, smokeTrailRebuild = false; // Offline comparison only.
     bool smokeAo = true;
-    bool bakedSmoke = false, smokeMask = true, smokeDoorOpen = true;
+    bool bakedSmoke = false;
     bool playSmoke = true;
     unsigned volumeLod = 0;
     float smokeFrame = 15.f;

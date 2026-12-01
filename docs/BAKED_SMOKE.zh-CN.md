@@ -4,13 +4,15 @@
 
 ## 导入
 
-在动画 Actor 中展开 **Import VDB sequence**，选择一帧和输出文件。导入器按文件名末尾的数字排序同目录同前缀的帧，读取浮点 `density` 场。整个序列共用一个世界空间包围盒。Blender 的 Z-up 数据勾选 **Source Z up**。转换完成后点 **Use imported volume** 直接应用，或用 **Open volume asset** 选择之前转换的文件。
+在动画 Actor 中展开 **Import VDB sequence**，用 **Select VDB sequence** 选择任意源帧。用 **Source domain origin** 和 **Source domain size (voxels)** 输入模拟域的起点和 XYZ 尺寸（源网格索引坐标）。原始 VDB 常只记录活跃体素范围，导入器会检查指定域能容纳每一帧。运行时使用立方体域，较短的轴补零并保留原有空白。序列各帧须共享同一均匀体素变换。Blender 的 Z-up 数据勾选 **Source Z up**。
 
-默认生成 128³ 和 64³ 两档，每档使用带过滤边界的 4³ 稀疏 Q4 brick。密度、帧率和用于环境光与自阴影的烘焙数据一起存进一个 `.avol` 文件。
+**Base density resolution** 默认 **Source**，LOD 0 保留源体素分辨率。**Half / Quarter** 分别以 2³ / 4³ 体素求平均，三档都写为 Q4。**LOD count** 默认为 2，设为 1 可仅保留基础级。当前运行时支持的基础级最长轴为 512 个体素；超限会报错。输出使用稀疏 brick，省略全零块。
+
+面板显示源序列帧数、磁盘大小、各 LOD 的网格尺寸和全部 brick 非空时的文件大小上限。点击 **Convert to Q4** 选择输出文件，完成后显示实际大小。点 **Use imported volume**。下例的源域对应 JangaFX plume，换用其他素材时填入其模拟域。
 
 ```powershell
-bin/avboit_viewer.exe --import-vdb data/smoke_0001.vdb smoke.avol --fps 24 --lods 2 --z-up
-bin/avboit_viewer.exe --stress 24 --smoke-sequence smoke.avol --volume-lod 1
+bin/avboit_viewer.exe --import-vdb data/embergen_smoke_plume_a_0.vdb plume.avol --extent 288 512 320 --fps 60
+bin/avboit_viewer.exe --stress 24 --smoke-sequence plume.avol --volume-lod 0
 ```
 
 ## JangaFX

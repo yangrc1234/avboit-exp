@@ -29,7 +29,7 @@ set_target_properties(avboit_volume_import PROPERTIES MSVC_RUNTIME_LIBRARY "Mult
 target_compile_definitions(avboit_volume_import PRIVATE NOMINMAX AVBOIT_VOLUME_IMPORT_EXPORTS)
 target_link_libraries(avboit_volume_import PRIVATE OpenVDB::openvdb)
 
-add_executable(avboit_viewer sample/VolumeSequence.cpp sample/NativeViewer.cpp sample/TemporalAA.cpp sample/TransformGizmo.cpp sample/DonutSceneHost.cpp sample/VolumeLighting.cpp sample/SmokeTrailLut.cpp sample/ViewerOptions.cpp sample/MaterialTable.cpp sample/SubmissionOrder.cpp sample/SceneLoader.cpp debug/GpuProfiler.cpp sample/FixtureGeometry.cpp sample/StressFixtures.cpp sample/ViewerUi.cpp)
+add_executable(avboit_viewer sample/VolumeSequence.cpp sample/NativeViewer.cpp sample/TemporalAA.cpp sample/TransformGizmo.cpp sample/DonutSceneHost.cpp sample/VolumeLighting.cpp sample/ViewerOptions.cpp sample/MaterialTable.cpp sample/SubmissionOrder.cpp sample/SceneLoader.cpp debug/GpuProfiler.cpp sample/FixtureGeometry.cpp sample/StressFixtures.cpp sample/ViewerUi.cpp)
 target_link_libraries(avboit_viewer avboit_render donut_app donut_engine donut_render cgltf)
 target_sources(avboit_viewer PRIVATE debug/StablePowerState.cpp)
 target_link_libraries(avboit_viewer advapi32 comdlg32 avboit_volume_import)
@@ -57,9 +57,6 @@ add_custom_target(avboit_textures
         "${CMAKE_SOURCE_DIR}/assets/textures/smoke-volume.dds"
         "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/smoke-volume.dds"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_SOURCE_DIR}/assets/textures/smoke-noise.dds"
-        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures/smoke-noise.dds"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/assets/textures/smoke-probe.avol"
         "${CMAKE_SOURCE_DIR}/assets/textures/jangafx-plume.avol"
         "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/textures")
@@ -72,9 +69,6 @@ if(BUILD_TESTING)
     target_link_libraries(avboit_import_test PRIVATE avboit_volume_import OpenVDB::openvdb)
     add_test(NAME volume_import_roundtrip COMMAND ${CMAKE_COMMAND} -E env
         "PATH=$<TARGET_FILE_DIR:avboit_viewer>;$ENV{PATH}" $<TARGET_FILE:avboit_import_test>)
-    add_executable(avboit_smoke_coverage_test tests/SmokeCoverageTest.cpp)
-    target_include_directories(avboit_smoke_coverage_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    add_test(NAME smoke_coverage_replication COMMAND avboit_smoke_coverage_test)
     donut_compile_shaders_all_platforms(TARGET avboit_test_shaders PROJECT_NAME AVBOIT_TESTS
         CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/test_shaders.cfg FOLDER AVBOIT
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/shaders/AdaptiveDepth.hlsl
@@ -163,7 +157,7 @@ if(BUILD_TESTING)
     add_test(NAME native_zero_depth_rgb COMMAND avboit_viewer --headless --stress 13)
     add_test(NAME native_zero_depth_smoke COMMAND avboit_viewer --headless --stress 14 --time 0.7)
 
-    foreach(target avboit_import_test avboit_smoke_coverage_test avboit_gpu_test avboit_mrt_test avboit_options_test avboit_material_test avboit_order_test avboit_interface_test avboit_camera_test)
+    foreach(target avboit_import_test avboit_gpu_test avboit_mrt_test avboit_options_test avboit_material_test avboit_order_test avboit_interface_test avboit_camera_test)
         set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/bin")
         foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
             set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${config} "${CMAKE_BINARY_DIR}/tests/bin")
@@ -177,7 +171,7 @@ if(BUILD_TESTING)
         set_tests_properties(${test} PROPERTIES LABELS "gpu" RUN_SERIAL TRUE
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/captures/${test}")
     endforeach()
-    set_tests_properties(volume_import_roundtrip smoke_coverage_replication viewer_options material_table submission_order interface_selection sample_camera viewer_help
+    set_tests_properties(volume_import_roundtrip viewer_options material_table submission_order interface_selection sample_camera viewer_help
         PROPERTIES LABELS "cpu")
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

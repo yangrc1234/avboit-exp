@@ -27,13 +27,7 @@ constexpr Flag Flags[] = {
     {"--magazine-neighbours", &ViewerOptions::magazineNeighbours, true},
     {"--baked-smoke", &ViewerOptions::bakedSmoke, true},
     {"--smoke-paused", &ViewerOptions::playSmoke, false},
-    {"--grenade-skip", &ViewerOptions::grenadeSkip, true},
-    {"--gameplay-grenade", &ViewerOptions::gameplayGrenade, true},
-    {"--smoke-trail-reference", &ViewerOptions::smokeTrailReference, true},
-    {"--smoke-trail-rebuild", &ViewerOptions::smokeTrailRebuild, true},
     {"--no-smoke-ao", &ViewerOptions::smokeAo, false},
-    {"--no-smoke-mask", &ViewerOptions::smokeMask, false},
-    {"--smoke-door-closed", &ViewerOptions::smokeDoorOpen, false},
     {"--smoke-stochastic-filter", &ViewerOptions::stochasticSmokeFilter, true},
     {"--volume-reference-sampling", &ViewerOptions::volumeReferenceSampling, true},
     {"--volume-quad-t", &ViewerOptions::quadVolumeT, true},
@@ -222,17 +216,11 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
         {
             options.accumulationAudit = ReadInteger(arg, value(), 0, 256);
             const auto mode = options.accumulationAudit;
-            if (mode != 0 && mode != 1 && mode != 2 && mode != 4 && mode != 6 && mode != 8 && mode != 16 &&
+            if (mode != 0 && mode != 1 && mode != 2 && mode != 4 && mode != 6 && mode != 8 &&
                 mode != 33 && mode != 65 && mode != 128 && mode != 256)
                 throw std::invalid_argument("Unsupported accumulation audit mode");
             options.headless = true;
         }
-        else if (arg == "--grenade-storage")
-            options.grenadeStorage = ReadInteger(arg, value(), 0, 2);
-        else if (arg == "--smoke-shots")
-            options.smokeShots = ReadInteger(arg, value(), 0, 15);
-        else if (arg == "--smoke-shot-radius")
-            options.smokeShotRadius = ReadFloat(arg, value(), .005f, 1.f);
         else if (arg == "--vdb-budget")
         {
             const std::string budget = value();
@@ -404,21 +392,12 @@ Scene and materials:
   --volume-gi-intensity N    Mean incident volume GI (default 0.035)
   --vdb-directional-shadow   Replace volume MSM with baked six-direction self-shadow (smooth)
   --vdb-stack 1..3         Benchmark aligned smoke actors in depth (headless stress 24)
-  --grenade-storage N  GPU coverage: 0 dense R8, 1 sparse byte buffer, 2 sparse hardware-filtered atlas
-  --grenade-skip       Enable conservative brick empty interval skipping
-  --gameplay-grenade  Gameplay binary coverage smoke, unobstructed sphere (scenes 24/25)
-  --smoke-shots N     Preview 0..15 world-space bullet capsules through gameplay smoke
-  --smoke-shot-radius M  Capsule radius in metres (0.005..1, default 0.45)
-  --smoke-trail-reference  Offline comparison: evaluate every capsule without the index
-  --smoke-trail-rebuild  Offline timing: rebuild the capsule index every frame
   --baked-smoke       Use compressed animated density in scenes 24/25
   --smoke-frame N     Initial zero-based frame, clamped to sequence (default 15)
   --volume-lod 0..3      Requested level in the selected volume asset
   --smoke-sequence PATH  Load a compiled .avol asset
   --smoke-paused      Start paused; use Actors > VDB animation > Play / Restart
   --no-smoke-ao             Disable baked volume ambient occlusion
-  --no-smoke-mask     Disable gameplay coverage for baked smoke
-  --smoke-door-closed Close the VDB example coverage doorway
   --vdb-proxy-stencil    Mask half-resolution VDB pixel marching with occupied brick groups
   --vdb-ray-hull         Clip half-resolution Q4 trilinear pixel marching against the frame's 14-DOP
   --vdb-budget standard|low|minimum   Q4 sampling presets (step and visibility thresholds)

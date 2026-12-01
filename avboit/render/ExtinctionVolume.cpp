@@ -142,11 +142,8 @@ void ExtinctionVolume::Create(nvrhi::IDevice *device, const ExtinctionInputs &in
                      .addItem(B::TypedBuffer_SRV(23, inputs.materials));
     if (inputs.volumeDensity)
         splat.addItem(B::Texture_SRV(26, inputs.volumeDensity)).addItem(B::Sampler(0, inputs.linear));
-    if (inputs.smokeTrails)
-        splat.addItem(B::TypedBuffer_SRV(35, inputs.smokeTrails))
-            .addItem(B::Texture_SRV(36, inputs.smokeTrailCandidates));
     if (inputs.smokeBricks)
-        splat.addItem(B::TypedBuffer_SRV(33, inputs.smokeBricks)).addItem(B::Texture_SRV(34, inputs.gameplaySmokeMask));
+        splat.addItem(B::TypedBuffer_SRV(33, inputs.smokeBricks));
     if (inputs.smokeSampling)
         splat.addItem(B::ConstantBuffer(3, inputs.smokeSampling));
     m_splatLayout = nullptr;

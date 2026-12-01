@@ -31,10 +31,9 @@ class VolumeLighting
 {
   public:
     void Create(nvrhi::IDevice *device, nvrhi::IShader *shader, nvrhi::ITexture *density, nvrhi::ISampler *sampler,
-                unsigned volumeCapacity, bool enabled, nvrhi::IBuffer *bricks, nvrhi::ITexture *mask,
-                nvrhi::IBuffer *smokeTrails, nvrhi::ITexture *smokeTrailCandidates, nvrhi::IBuffer *smokeSampling);
+                unsigned volumeCapacity, bool enabled, nvrhi::IBuffer *bricks, nvrhi::IBuffer *smokeSampling);
     void Record(nvrhi::ICommandList *commands, VolumeLightData data, const std::vector<StressVolume> &volumes,
-                float smokeFlowTime = 0.f, VolumeScatteringSettings scattering = {});
+                VolumeScatteringSettings scattering = {});
     nvrhi::BufferHandle lights;
     nvrhi::TextureHandle moments, opticalDepth, fallbackDepth;
 

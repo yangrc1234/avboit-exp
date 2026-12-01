@@ -2,7 +2,8 @@
 #include "VolumeAsset.h"
 #include <openvdb/openvdb.h>
 #include <openvdb/io/File.h>
-#include <openvdb/tools/Interpolation.h>
+#include <optional>
+#include <cstring>
 #include <DirectXPackedVector.h>
 #include <windows.h>
 #include <tbb/parallel_for.h>
@@ -58,10 +59,10 @@ Dense DownsampleDensity(const Dense &src, unsigned n)
     return dst;
 }
 
-std::vector<uint32_t> EncodeQ4Bricks(const Dense &src, unsigned n)
+std::vector<uint32_t> EncodeBricks(const Dense &src, unsigned n)
 {
     using namespace DirectX::PackedVector;
-    const unsigned grid = n / 4, cells = grid * grid * grid, payload = 8 + (cells + 1) / 2;
+    const unsigned grid = n / 4, cells = grid * grid * grid, payload = BrickTableEnd(cells);
     std::vector<uint32_t> out(payload);
     out[0] = 1;
     out[1] = out[2] = out[3] = n;
@@ -78,9 +79,14 @@ std::vector<uint32_t> EncodeQ4Bricks(const Dense &src, unsigned n)
         if (*range.second <= 0)
             continue;
         const size_t record = out.size();
-        unsigned index = unsigned((record - payload) / 17) + 1;
-        out[8 + cell / 2] |= index << ((cell % 2) * 16);
-        out.resize(record + 17);
+        unsigned index = unsigned((record - payload) / Q4BrickWords) + 1;
+        if (cells > 65535)
+            out[8 + cell] = index;
+        else
+            out[8 + cell / 2] |= index << ((cell % 2) * 16);
+        out.resize(record + Q4BrickWords);
+        if (*range.second > 65504.f)
+            throw std::runtime_error("Density exceeds Q4 range");
         auto lo = XMConvertFloatToHalf(*range.first), hi = XMConvertFloatToHalf(*range.second);
         if (XMConvertHalfToFloat(lo) > *range.first)
             --lo;
@@ -95,13 +101,25 @@ std::vector<uint32_t> EncodeQ4Bricks(const Dense &src, unsigned n)
     return out;
 }
 // Six integrated density columns and the effective ambient optical depth share an 8 cubed field.
-void BakeLighting(Dense d, unsigned size, Dense &ambient, Dense &columns)
+void BakeLighting(const Dense &density, unsigned size, Dense &ambient, Dense &columns)
 {
-    while (size > 8)
-    {
-        d = DownsampleDensity(d, size);
-        size /= 2;
-    }
+    Dense d(512);
+    const unsigned width = size / 8;
+    const double weight = 1. / (width * width * width);
+    for (unsigned z = 0; z < 8; ++z)
+        for (unsigned y = 0; y < 8; ++y)
+            for (unsigned x = 0; x < 8; ++x)
+            {
+                double sum = 0;
+                for (unsigned k = 0; k < width; ++k)
+                    for (unsigned j = 0; j < width; ++j)
+                    {
+                        auto row = density.data() + ((z * width + k) * size + y * width + j) * size + x * width;
+                        for (unsigned i = 0; i < width; ++i)
+                            sum += row[i];
+                    }
+                d[(z * 8 + y) * 8 + x] = float(sum * weight);
+            }
     const size_t start = columns.size();
     columns.resize(start + 6 * 512);
     for (int z = 0; z < 8; ++z)
@@ -139,59 +157,65 @@ void WriteField(std::ostream &out, const Dense &values, float scale)
 
 } // namespace
 
-static Dense SampleDensity(const openvdb::FloatGrid &grid, const openvdb::Vec3d &center, double side, unsigned size,
-                           bool zUp)
+static Dense SampleDensity(const openvdb::FloatGrid &grid, const VolumeImportOptions &options, unsigned size,
+                           unsigned nativeSide)
 {
-    Dense density(size * size * size);
-    const double voxel = side / size;
-    auto toIndex = [&](openvdb::Vec3d v)
-    {
-        if (zUp)
-            v = openvdb::Vec3d(v.x(), -v.z(), v.y());
-        return grid.worldToIndex(center + v * voxel);
-    };
-    const openvdb::Vec3d origin = toIndex(openvdb::Vec3d(.25 - .5 * size));
-    const auto zero = toIndex(openvdb::Vec3d(0));
-    const auto dx = toIndex({1, 0, 0}) - zero, dy = toIndex({0, 1, 0}) - zero, dz = toIndex({0, 0, 1}) - zero;
-    std::array<openvdb::Vec3d, 8> offsets;
-    for (unsigned k = 0; k < 8; ++k)
-        offsets[k] = .5 * (double(k & 1) * dx + double((k >> 1) & 1) * dy + double((k >> 2) & 1) * dz);
-    tbb::parallel_for(
-        0u, size,
-        [&](unsigned z)
-        {
-            auto acc = grid.getConstAccessor();
-            openvdb::tools::GridSampler<decltype(acc), openvdb::tools::BoxSampler> sampler(acc, grid.transform());
-            for (unsigned y = 0; y < size; ++y)
-                for (unsigned x = 0; x < size; ++x)
-                {
-                    float sum = 0;
-                    for (unsigned k = 0; k < 8; ++k)
-                    {
-                        float v =
-                            sampler.isSample(origin + double(x) * dx + double(y) * dy + double(z) * dz + offsets[k]);
-                        if (!std::isfinite(v) || v > 65504.f)
-                            throw std::runtime_error("Density outside supported range");
-                        sum += std::max(0.f, v);
-                    }
-                    density[(z * size + y) * size + x] = sum * .125f;
-                }
-        });
-    return density;
+    Dense result(size_t(size) * size * size);
+    const int factor = options.downsample;
+    const int padding[3] = {int(nativeSide - options.extent[0]) / 2, int(nativeSide - options.extent[1]) / 2,
+                            int(nativeSide - options.extent[2]) / 2};
+    tbb::parallel_for(0u, size,
+                      [&](unsigned z)
+                      {
+                          auto acc = grid.getConstAccessor();
+                          for (unsigned y = 0; y < size; ++y)
+                              for (unsigned x = 0; x < size; ++x)
+                              {
+                                  double sum = 0;
+                                  for (int k = 0; k < factor; ++k)
+                                      for (int j = 0; j < factor; ++j)
+                                          for (int i = 0; i < factor; ++i)
+                                          {
+                                              int a = int(x) * factor + i, b = int(y) * factor + j,
+                                                  c = int(z) * factor + k;
+                                              if (options.zUp)
+                                              {
+                                                  std::swap(b, c);
+                                                  b = int(nativeSide) - 1 - b;
+                                              }
+                                              openvdb::Coord q(a - padding[0], b - padding[1], c - padding[2]);
+                                              if (q.x() < 0 || q.y() < 0 || q.z() < 0 || q.x() >= options.extent[0] ||
+                                                  q.y() >= options.extent[1] || q.z() >= options.extent[2])
+                                                  continue;
+                                              for (int axis = 0; axis < 3; ++axis)
+                                                  q[axis] += options.origin[axis];
+                                              float v = acc.getValue(q);
+                                              if (!std::isfinite(v) || v < 0)
+                                                  throw std::runtime_error("Expected finite nonnegative density");
+                                              sum += v;
+                                          }
+                                  result[(z * size + y) * size + x] = float(sum / (factor * factor * factor));
+                              }
+                      });
+    return result;
 }
 
-static void BakeSequence(const fs::path &first, const fs::path &output, unsigned size, unsigned lods, float fps,
-                         bool zUp)
+static void BakeSequence(const fs::path &first, const fs::path &output, const VolumeImportOptions &options)
 {
-    if (_wcsicmp(first.extension().c_str(), L".vdb") || size < 16 || size > 128 || (size & (size - 1)) || lods < 1 ||
-        lods > 4 || (size >> (lods - 1)) < 8 || !std::isfinite(fps) || fps <= 0 || !fs::is_regular_file(first) ||
-        _wcsicmp(output.extension().c_str(), L".avol"))
-        throw std::runtime_error("Expected a VDB frame, an .avol output, and valid volume settings");
+    const auto lods = options.lods;
+    const auto fps = options.fps;
+    if (_wcsicmp(first.extension().c_str(), L".vdb") || !fs::is_regular_file(first) ||
+        _wcsicmp(output.extension().c_str(), L".avol") || !std::isfinite(fps) || fps <= 0)
+        throw std::runtime_error("Invalid volume import settings");
+    const unsigned size = ImportGridSize(options);
+    if (!size)
+        throw std::runtime_error("Invalid source domain, downsampling or LOD count. Maximum output dimension is 512.");
+    const unsigned nativeSide = size * options.downsample;
     openvdb::initialize();
     auto frames = FindSequenceFrames(first);
     if (frames.empty() || frames.size() > 1024)
         throw std::runtime_error("Expected 1 to 1024 VDB frames");
-    openvdb::Vec3d lo(std::numeric_limits<double>::max()), hi(-std::numeric_limits<double>::max());
+    openvdb::math::Transform::Ptr reference;
     for (const auto &path : frames)
     {
         openvdb::io::File file(path.string());
@@ -199,6 +223,12 @@ static void BakeSequence(const fs::path &first, const fs::path &output, unsigned
         auto grid = file.readGridMetadata("density");
         if (!grid->isType<openvdb::FloatGrid>() || !grid->transform().isLinear())
             throw std::runtime_error("Expected a float density grid with an affine transform");
+        if (!reference)
+            reference = grid->transform().copy();
+        if (!(grid->transform() == *reference))
+            throw std::runtime_error("Sequence must use a common source transform");
+        if (!grid->hasUniformVoxels())
+            throw std::runtime_error("Expected uniformly sized source voxels");
         openvdb::CoordBBox box;
         auto mn = grid->getMetadata<openvdb::Vec3IMetadata>("file_bbox_min");
         auto mx = grid->getMetadata<openvdb::Vec3IMetadata>("file_bbox_max");
@@ -208,23 +238,11 @@ static void BakeSequence(const fs::path &first, const fs::path &output, unsigned
             box = file.readGrid("density")->evalActiveVoxelBoundingBox();
         if (box.empty())
             continue;
-        for (unsigned c = 0; c < 8; ++c)
-        {
-            openvdb::Vec3d p;
-            for (unsigned a = 0; a < 3; ++a)
-                p[a] = c & (1u << a) ? double(box.max()[a]) + .5 : double(box.min()[a]) - .5;
-            p = grid->indexToWorld(p);
-            for (unsigned a = 0; a < 3; ++a)
-            {
-                lo[a] = std::min(lo[a], p[a]);
-                hi[a] = std::max(hi[a], p[a]);
-            }
-        }
+        for (unsigned axis = 0; axis < 3; ++axis)
+            if (box.min()[axis] < options.origin[axis] ||
+                box.max()[axis] >= int64_t(options.origin[axis]) + options.extent[axis])
+                throw std::runtime_error("Source domain excludes active density in " + path.filename().string());
     }
-    const double side = std::max({hi.x() - lo.x(), hi.y() - lo.y(), hi.z() - lo.z()});
-    if (!std::isfinite(side) || side <= 0)
-        throw std::runtime_error("Empty or invalid VDB domain");
-    const auto center = (lo + hi) * .5;
     auto tmp = output;
     tmp += L"." + std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count()) + L".tmp";
     try
@@ -244,11 +262,11 @@ static void BakeSequence(const fs::path &first, const fs::path &output, unsigned
             openvdb::io::File file(path.string());
             file.open();
             auto grid = openvdb::gridPtrCast<openvdb::FloatGrid>(file.readGrid("density"));
-            auto d = SampleDensity(*grid, center, side, size, zUp);
+            auto d = SampleDensity(*grid, options, size, nativeSide);
             BakeLighting(d, size, ambient, columns);
             for (unsigned l = 0, n = size; l < lods; ++l, n /= 2)
             {
-                auto encoded = EncodeQ4Bricks(d, n);
+                auto encoded = EncodeBricks(d, n);
                 uint32_t count = uint32_t(encoded.size());
                 out.write(reinterpret_cast<const char *>(&count), 4);
                 out.write(reinterpret_cast<const char *>(encoded.data()), count * 4);
@@ -274,12 +292,33 @@ static void BakeSequence(const fs::path &first, const fs::path &output, unsigned
         throw;
     }
 }
-extern "C" __declspec(dllexport) int ConvertVolume(const wchar_t *input, const wchar_t *output, unsigned size,
-                                                   unsigned lods, float fps, bool zUp, char *error, size_t capacity)
+extern "C" __declspec(dllexport) int InspectVolumeSource(const wchar_t *input, VolumeSourceInfo *info, char *error,
+                                                        size_t capacity)
 {
     try
     {
-        BakeSequence(input, output, size, lods, fps, zUp);
+        const auto frames = FindSequenceFrames(input);
+        if (frames.empty() || frames.size() > 1024)
+            throw std::runtime_error("Expected 1 to 1024 VDB frames");
+        VolumeSourceInfo result;
+        result.frames = uint32_t(frames.size());
+        for (const auto &path : frames)
+            result.bytes += fs::file_size(path);
+        *info = result;
+        return 1;
+    }
+    catch (const std::exception &e)
+    {
+        snprintf(error, capacity, "%s", e.what());
+        return 0;
+    }
+}
+extern "C" __declspec(dllexport) int ConvertVolume(const wchar_t *input, const wchar_t *output,
+                                                   const VolumeImportOptions *options, char *error, size_t capacity)
+{
+    try
+    {
+        BakeSequence(input, output, *options);
         return 1;
     }
     catch (const std::exception &e)

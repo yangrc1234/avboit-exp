@@ -142,8 +142,7 @@ float BrickDensity(Brick b, float3 voxel)
         float3 w = lerp(1. - f, f, float3(c));
         value += w.x * w.y * w.z * LoadSmokeVoxel(b.record, base + c.x + 5u*c.y + 25u*c.z);
     }
-    float mask = GameplaySmokeMask.SampleLevel(LinearClamp, (voxel + .5) / VdbSize, 0);
-    return (b.densityDecode.x + value * b.densityDecode.y) * mask;
+    return b.densityDecode.x + value * b.densityDecode.y;
 }
 
 #if BRICK_LIGHT_MODE == 3

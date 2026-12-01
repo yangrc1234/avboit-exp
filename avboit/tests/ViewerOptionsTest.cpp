@@ -27,15 +27,6 @@ int main()
         const auto minimum = Parse({"--volume-step", ".08", "--vdb-budget", "minimum"});
         Require(minimum.volumeStepSpecified && minimum.volumeStepSize == .08f);
         Require(!defaults.gpuValidation && Parse({"--gpu-validation"}).gpuValidation);
-        Require(!defaults.gameplayGrenade && Parse({"--gameplay-grenade"}).gameplayGrenade);
-        Require(defaults.grenadeStorage == 0 && !defaults.grenadeSkip);
-        Require(defaults.smokeShots == 0 && Parse({"--smoke-shots", "15"}).smokeShots == 15);
-        Require(!defaults.smokeTrailReference && !defaults.smokeTrailRebuild);
-        Require(Parse({"--smoke-trail-reference"}).smokeTrailReference);
-        Require(Parse({"--smoke-trail-rebuild"}).smokeTrailRebuild);
-        Require(Parse({"--smoke-shot-radius", "0.01"}).smokeShotRadius == .01f);
-        Require(Parse({"--grenade-storage", "2", "--grenade-skip"}).grenadeStorage == 2);
-        Require(Parse({"--grenade-skip"}).grenadeSkip);
         Require(Parse({"--accumulation-audit", "128", "--spot-intensity", "0"}).accumulationAudit == 128);
         Require(defaults.accumulationAudit == 0 && Parse({"--accumulation-audit", "1"}).headless);
         Require(Parse({"--accumulation-audit", "65", "--volume-step-scale", "1"}).accumulationAudit == 65);
