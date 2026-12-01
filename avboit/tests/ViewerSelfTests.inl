@@ -265,7 +265,7 @@ void NativeViewer::TestUiInteractions(avboit::ViewerUi &ui, nvrhi::IFramebuffer 
     }
     auto stableTargets = [&]()
     {
-        return std::vector<nvrhi::TextureHandle>{transparency.Interface().TransmissionSigma(),
+        return std::vector<nvrhi::TextureHandle>{transparency.Interface().FrostSigma(),
                                                  transparency.Interface().Offset(),
                                                  transparency.Interface().HardwareDepth(),
                                                  transparency.Gaussian().Output(),

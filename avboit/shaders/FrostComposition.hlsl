@@ -22,7 +22,7 @@ float4 CubicLevel(float2 uv, uint gridLevel, float sampleLod)
 }
 float4 SampleInterfaceBackground(uint2 p, float2 uv)
 {
-    float sigma = InterfaceSurface.Load(int3(p, 0)).a;
+    float sigma = FrostSigma.Load(int3(p, 0));
     if (sigma <= 0)
         return CachedBackground.Load(int3(p, 0)); // Sharp refraction stays entirely in B.
     float2 detail = FrostDetailOffset(InterfaceOffset.Load(int3(p, 0)), sigma);

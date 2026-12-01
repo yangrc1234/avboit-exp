@@ -758,7 +758,7 @@ void DrawActorEditor()
             if (ordered)
             {
                 ImGui::SliderInt("Section order (later on top)", &ordering.orderedLayer, 0, 31);
-                ImGui::TextDisabled("Scalar alpha. Reads scene T-LUT; skips extinction splat.");
+                ImGui::TextDisabled("RGB transmission; scalar blend for previously accumulated layers.");
             }
         }
         if (materials.Resolve(unsigned(selectedMaterial), MaterialDefaults()).SupportsCameraOffset())

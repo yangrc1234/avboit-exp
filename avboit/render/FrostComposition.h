@@ -9,7 +9,7 @@ struct FrostCompositionInputs
     unsigned width = 0, height = 0;
     nvrhi::BufferHandle warp;
     nvrhi::TextureHandle lut, sceneColor, screenTiles, opaqueDepth, numerator, denominator, totalTau, backNumerator;
-    nvrhi::TextureHandle interfaceDepth, interfaceSurface, interfaceOffset;
+    nvrhi::TextureHandle interfaceDepth, frostSigma, interfaceOffset;
     nvrhi::TextureHandle backgroundPyramid, sharpBackground;
     nvrhi::BufferHandle camera, materials;
     nvrhi::SamplerHandle linear;

@@ -115,7 +115,7 @@ def main():
             depth = texture(folder / "native-interface-depth.r32f", "<f4", 1)[..., 0]
             opaque_depth = texture(folder / "native-depth.r32f", "<f4", 1)[..., 0]
             offset = texture(folder / "native-interface-offset.rg16f", "<f2", 2).astype("f4")
-            sigma = texture(folder / "native-interface-surface.rgba16f", "<f2", 4)[..., 3]
+            sigma = texture(folder / "native-interface-sigma.r16f", "<f2", 1)[..., 0]
             radius = 24 * depth.shape[0] / 1440
             detail = (
                 offset

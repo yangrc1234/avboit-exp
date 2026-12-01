@@ -25,11 +25,11 @@ void InterfacePass::Create(nvrhi::IDevice *device, const InterfaceInputs &inputs
                                 .setInitialState(format == nvrhi::Format::D32 ? nvrhi::ResourceStates::DepthWrite
                                                                               : nvrhi::ResourceStates::RenderTarget));
     };
-    m_transmissionSigma = texture(m_transmissionSigma, nvrhi::Format::RGBA16_FLOAT, "Interface transmission and sigma");
+    m_frostSigma = texture(m_frostSigma, nvrhi::Format::R16_FLOAT, "Interface frost sigma");
     m_offset = texture(m_offset, nvrhi::Format::RG16_FLOAT, "Interface offset");
     m_hardwareDepth = texture(m_hardwareDepth, nvrhi::Format::D32, "Interface depth test");
     m_framebuffer = device->createFramebuffer(nvrhi::FramebufferDesc()
-                                                  .addColorAttachment(m_transmissionSigma)
+                                                  .addColorAttachment(m_frostSigma)
                                                   .addColorAttachment(m_offset)
                                                   .setDepthAttachment(m_hardwareDepth));
 
@@ -69,7 +69,7 @@ void InterfacePass::Create(nvrhi::IDevice *device, const InterfaceInputs &inputs
 
 void InterfacePass::Record(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws) const
 {
-    for (const auto &texture : {m_transmissionSigma, m_offset})
+    for (const auto &texture : {m_frostSigma, m_offset})
         commands->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0));
     commands->clearDepthStencilTexture(m_hardwareDepth, nvrhi::AllSubresources, true, 0, false, 0);
     nvrhi::GraphicsState state;

@@ -6,9 +6,9 @@
 
 ```text
 Opaque / SceneDepth
-Interface prepass
 Bounds occupancy + frost masks → Adaptive Z → Physical occupancy
 Extinction clear → Atomic splat → T-LUT integration
+Interface prepass
 Zero-T indirect depth draw（直接写主 SceneDepth）
 4RT OIT accumulation
 B′ resolve（应用玻璃折射）→ Gaussian mip chain
@@ -21,7 +21,7 @@ VFX offset → VFX HDR apply → Display / tone mapping → ImGui
 | SceneColor | R11G11B10 | Opaque 输出、最终透明合成目标 |
 | SceneDepth | D32 | Opaque 深度；之后被 Zero-T quad 原位修改 |
 | InterfaceDepth | D32 | 每像素最近特殊界面，深度测试选面 |
-| InterfaceSurface | RGBA16F | RGB 透射率 + frost sigma |
+| FrostSigma | R16F | 磨砂模糊宽度 sigma |
 | InterfaceOffset | RG16F | 选中玻璃的材质折射偏移 |
 | Extinction | packed uint buffer | scalar 每 DWORD 四个 slice；RGB 三个带 guard 的 10-bit 字段 |
 | T-LUT | RGBA8 3D | 积分后的透射率，默认 XY 1/8、Z 128 |
@@ -73,14 +73,16 @@ B 生成与最终合成共用这个判断；闭合的射线跳过 opaque 颜色�
 ## 界面选取与四 MRT
 
 所有需要 frost / 自身折射的表面提交 interface prepass，每个 actor/material section 独立 draw。
-Depth test 选择最近表面，同时输出这张表面的 T、sigma、offset。普通零 sigma/零 offset 透明材质
+Depth test 选择最近表面，同时输出这张表面的 sigma、offset。普通零 sigma/零 offset 透明材质
 不占特殊界面。被 opaque 遮挡的特殊表面深度仍保留，用于后续排除 frost 的前景源。
 
 有序材质实验将内芯和外壳作为同一个 Actor 的两个 section。普通 OIT 累积和烟雾上采样完成后，
 有序 Actor 按视空间中心深度从远到近提交，每个 Actor 内按 section 顺序做 alpha 混合。
 有序 section 只读取其他物体生成的 T-LUT。界面预绘在 LUT 积分后执行；它和有序累积都在片元几何深度
 检查透射率。RGB 全零时丢弃片元，避免浓烟后的外壳通过颜色、磨砂或半分辨率深度引导留下轮廓。
-部分透射时使用最大透射通道缩放目标混合的 alpha，前后交叠仍是近似。
+有序表面的覆盖率按通道调制材质透射，得到 RGB 不透明度。累积光学厚度和本层的 N/D
+均保留三个通道，因此单层磨砂玻璃可以给不透明背景正确着色。对已有 N、D、BackN 的目标混合仍共用
+一个标量 alpha（RGB 不透明度的亮度加权值乘前景最大透射通道），多层彩色透明交叠仍是近似。
 
 普通材质每个片元只做一遍 accumulation。每个片元正常写 N、A、totalTau；根据 InterfaceDepth，
 界面后方的片元额外写 BackN，前方/界面自身写零。几何球使用单面剔除，后半球不作为额外透明层。
@@ -90,7 +92,7 @@ totalT = exp(-totalTau)
 if zeroDepthEnabled && all(T_LUT(SceneDepth) == 0): totalT = 0
 k      = (1 - totalT) / max(A, epsilon)
 I      = N*k + Opaque*totalT
-q      = max(totalT, saturate(T_LUT(interfaceDepth)*interfaceT))
+q      = max(totalT, saturate(T_LUT(interfaceDepth)))
 B      = (BackN*k + Opaque*totalT) / max(q, epsilon)
 Front  = (N-BackN)*k
 D      = InterfaceOffset(p)
@@ -101,7 +103,7 @@ Result(p) = Front(p) + q(p)*Filter(Bd)(p + detail)
 
 RGB 逐通道运算。直接累加 BackN 避免用大数相减恢复很小的背景贡献。
 q 的全分辨率 totalT 下界避免低分辨率 LUT 估计使背景除法异常放大；q 在寄存器中重算。
-Gaussian 只过滤已折射的背景 Bd，界面前的烟雾保留在目标像素的清晰 Front 中。
+背景重建只除去前景透射 q，玻璃自身的 RGB 透射色留在 Bd 中参与 Gaussian 滤波。均匀色保留，空间变化的透射花纹随背景一起柔化。Gaussian 只过滤已折射的背景 Bd，界面前的烟雾保留在目标像素的清晰 Front 中。
 源位置的 B 使用源位置自己的 q，最后乘回的 q 则属于目标像素，不能混用。
 
 ## B′ 与区域跳过

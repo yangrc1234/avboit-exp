@@ -112,7 +112,7 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     oitInputs.opaque = inputs.opaqueColorDepth;
     oitInputs.linear = inputs.linear;
     oitInputs.interfaceDepth = m_interface.HardwareDepth();
-    oitInputs.interfaceSurface = m_interface.TransmissionSigma();
+    oitInputs.frostSigma = m_interface.FrostSigma();
     oitInputs.interfaceOffset = m_interface.Offset();
     oitInputs.materialShaders = inputs.materialShaders;
     oitInputs.backgroundVertex = load("backgroundVertex", nvrhi::ShaderType::Vertex, "shaders/ResolveTiles.hlsl");
@@ -144,7 +144,7 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     compositionInputs.width = inputs.width;
     compositionInputs.height = inputs.height;
     compositionInputs.interfaceDepth = m_interface.HardwareDepth();
-    compositionInputs.interfaceSurface = m_interface.TransmissionSigma();
+    compositionInputs.frostSigma = m_interface.FrostSigma();
     compositionInputs.interfaceOffset = m_interface.Offset();
     compositionInputs.backgroundPyramid = m_gaussian.Output();
     compositionInputs.sharpBackground = m_resolve.Background();

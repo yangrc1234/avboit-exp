@@ -120,12 +120,14 @@ struct OrderedAccumulation
     uint2 pixel = uint2(i.position.xy);
     float2 uv = i.position.xy / float2(WIDTH, HEIGHT);
     if (i.depth >= LoadOpaqueViewDepth(pixel)) discard;
-    float alpha = OrderedAlpha(i);
-    if (alpha <= 0.) discard;
+    float3 alpha = Opacity(i);
+    if (all(alpha <= 0.)) discard;
     float3 t = OrderedVisibility(uv, i.depth);
     float visibility = max(t.r, max(t.g, t.b));
     if (visibility == 0.) discard; // Suppress every OM operation, including destination attenuation and tau.
-    float blendAlpha = alpha * visibility;
+    // N, D, BackN share a scalar destination factor. Keep RGB for the source,
+    // integrated optical depth and the resulting tinted background.
+    float blendAlpha = dot(alpha, float3(.2126, .7152, .0722)) * visibility;
     float3 radiance = SurfaceRadiance(i, uv, alpha, t);
     OrderedAccumulation o;
     o.numerator = float4(radiance, blendAlpha);
@@ -144,7 +146,7 @@ float4 backgroundPixel(Fullscreen i) : SV_Target0
     if ((ScreenTiles[p / 64] & 4u) == 0)
         return float4(Opaque.Load(int3(p, 0)).rgb, 1);
     float2 offset = InterfaceOffset.Load(int3(p, 0));
-    float sigma = InterfaceSurface.Load(int3(p, 0)).a;
+    float sigma = FrostSigma.Load(int3(p, 0));
     // Retain the bounded part for the Gaussian lookup, rather than blurring it.
     offset -= FrostDetailOffset(offset, sigma);
     float depth = InterfaceDepth.Load(int3(p, 0));

@@ -122,11 +122,6 @@ float3 Opacity(Varyings i)
     }
     return saturate(coverage * (1. - i.transmission));
 }
-// Hardware source-alpha blending has one destination factor for all RGB channels.
-float OrderedAlpha(Varyings i)
-{
-    return dot(Opacity(i), float3(.2126, .7152, .0722));
-}
 float3 WorldRay(float2 uv)
 {
     uv -= Camera[11].xy / Camera[6].xy;

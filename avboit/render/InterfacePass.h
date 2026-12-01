@@ -26,12 +26,12 @@ class InterfacePass
   public:
     void Create(nvrhi::IDevice *device, const InterfaceInputs &inputs);
     void Record(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws) const;
-    nvrhi::ITexture *TransmissionSigma() const { return m_transmissionSigma; }
+    nvrhi::ITexture *FrostSigma() const { return m_frostSigma; }
     nvrhi::ITexture *Offset() const { return m_offset; }
     nvrhi::ITexture *HardwareDepth() const { return m_hardwareDepth; }
 
   private:
-    nvrhi::TextureHandle m_transmissionSigma, m_offset, m_hardwareDepth;
+    nvrhi::TextureHandle m_frostSigma, m_offset, m_hardwareDepth;
     nvrhi::FramebufferHandle m_framebuffer;
     nvrhi::BindingLayoutHandle m_layout;
     nvrhi::BindingSetHandle m_bindings;

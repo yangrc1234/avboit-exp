@@ -64,6 +64,44 @@ def main():
         z = view_depth(depth[y, x])
         y, x = y + 360, x + 1600
 
+        # Uniform opaque backing isolates transmission from surface light and the Gaussian footprint.
+        # Take the centre of the single red pane (actor 3) and compare linear HDR against the bare backing.
+        patch = np.s_[690:750, 2250:2290, :3]
+        expected_t = np.array([0.90, 0.18, 0.07])
+
+        def patch_rgb(name):
+            return texture(folder / ("native-" + name), "<f2", 4)[patch].astype("f")
+
+        sigma = texture(folder / "native-interface-sigma.r16f", "<f2", 1)
+        assert np.all(sigma[patch[:2]] > 0)
+        np.testing.assert_allclose(
+            np.exp(-patch_rgb("total-tau.raw")).mean((0, 1)), expected_t, atol=0.001
+        )
+        def tint_edge():
+            # Follow the green channel through the red / neutral seam, away from the outer silhouette.
+            hdr = texture(folder / "native-composition.rgba16f", "<f2", 4)
+            return hdr[720:1000, 2250:2270, 1].astype("f").mean(axis=1)
+
+        cached = patch_rgb("background.rgba16f")
+        frosted = patch_rgb("composition.rgba16f")
+        soft_edge = tint_edge()
+        capture("--no-frost", "--volume-extinction", "0.25")
+        clear = patch_rgb("composition.rgba16f")
+        sharp_edge = tint_edge()
+        seam = int(np.argmax(np.diff(sharp_edge)))
+        assert 10 < seam < len(sharp_edge) - 11
+        jump = sharp_edge[seam + 1] - sharp_edge[seam]
+        assert jump > .1
+        assert soft_edge[seam] > sharp_edge[seam] + .1 * jump
+        assert soft_edge[seam + 1] < sharp_edge[seam + 1] - .1 * jump
+        capture("--hide-actor", "3", "--volume-extinction", "0.25")
+        backing = patch_rgb("composition.rgba16f")
+        assert np.min(backing) > 0.01
+        for name, color in (("cached B", cached), ("clear", clear), ("frosted", frosted)):
+            ratio = color / backing
+            np.testing.assert_allclose(ratio, np.broadcast_to(expected_t, ratio.shape), atol=0.012)
+            print(f"{name} pane: measured HDR transmission {ratio.mean((0, 1))}")
+
         def snapshots(ys, xs):
             names = [
                 "numerator.raw",

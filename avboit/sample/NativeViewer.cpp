@@ -1403,7 +1403,7 @@ class NativeViewer : public app::IRenderPass
                 "dark outline just outside the middle layer. Toggle T-LUT XY min-filter under Quality / OIT sampling.");
         if (stressPreset == 35)
             ImGui::TextWrapped("Same geometry and noise mask. Left: AVBOIT. Center: ordered core then frost shell. "
-                               "Right: same ordered materials behind a local smoke volume.");
+                               "Right: ordered pair behind smoke. Far right: single RGB frost pane on white.");
         if (stressPreset == 34)
         {
             ImGui::TextWrapped(
@@ -2076,6 +2076,8 @@ class NativeViewer : public app::IRenderPass
         sectionFirstRecords.clear();
         for (const auto &q : fixture.opaque)
             Quad(q.center, q.x, q.y, q.color, q.transmission, q.kind, false);
+        if (stressPreset == 35)
+            Quad({4.8f, 0, 6}, {1.f, 0, 0}, {0, 1.55f, 0}, {1, 1, 1, 1}, {0, 0, 0}, 0, false);
         opaqueVertices = unsigned(vertices.size() / 4);
         if (stressPreset == 26 || stressPreset == 32 || stressPreset == 34 || stressPreset == 35)
         {
@@ -2110,6 +2112,13 @@ class NativeViewer : public app::IRenderPass
                     bounds.push_back({upper[0], upper[1], upper[2], 0});
                     ++objectCount;
                 }
+        }
+        const unsigned tintPane = objectCount;
+        if (stressPreset == 35)
+        {
+            // Coplanar patches meet at y=-0.60 to expose the tint transition inside the blur footprint.
+            Quad({3.6f, 0, 4.5f}, {-.40f, 0, 0}, {0, .60f, 0}, {0, 0, 0, 1}, {.9f, .18f, .07f}, 2, true, .5f);
+            Quad({3.6f, -.8f, 4.5f}, {-.40f, 0, 0}, {0, .20f, 0}, {0, 0, 0, 1}, {.8f, .8f, .8f}, 2, true, .5f);
         }
         if (stressPreset == 34 && magazineNeighbours)
         {
@@ -2255,6 +2264,15 @@ class NativeViewer : public app::IRenderPass
                 actors[6].name = "External foreground / blue RGB glass";
                 actors[7].name = "External background / red RGB glass";
             }
+        }
+        if (stressPreset == 35)
+        {
+            auto &pane = actors[tintPane];
+            pane.name = "Single-layer RGB frost / white backing";
+            materials.entries[pane.material].orderedLayer = 0;
+            auto &strip = actors[tintPane + 1];
+            strip.name = "Neutral frost / tint boundary";
+            materials.entries[strip.material].orderedLayer = 0;
         }
         if (stressPreset == 26 || stressPreset == 32 || stressPreset == 35)
         {
@@ -3196,7 +3214,7 @@ class NativeViewer : public app::IRenderPass
             captureRaw(transparency.Volume().ZeroSlice(), "native-zero-slice.r32u", 4);
             captureRaw(transparency.Interface().HardwareDepth(), "native-interface.rgba32f", 16);
             captureRaw(transparency.Interface().HardwareDepth(), "native-interface-depth.r32f", 4);
-            captureRaw(transparency.Interface().TransmissionSigma(), "native-interface-surface.rgba16f", 8);
+            captureRaw(transparency.Interface().FrostSigma(), "native-interface-sigma.r16f", 2);
             captureRaw(transparency.Interface().Offset(), "native-interface-offset.rg16f", 4);
             captureRaw(transparency.Resolve().Background(), "native-background.rgba16f", 8);
             captureRaw(transparency.Gaussian().Output(), "native-frost-base.rgba16f", 8);

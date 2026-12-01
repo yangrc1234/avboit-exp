@@ -10,7 +10,7 @@ Texture2D<float3> Numerator : register(t4);
 Texture2D<float3> Denominator : register(t5);
 Texture2D<float3> TotalTau : register(t6);
 #include "InterfaceDepth.hlsli"
-Texture2D<float4> InterfaceSurface : register(t8);
+Texture2D<float> FrostSigma : register(t8);
 Texture2D<float3> BackNumerator : register(t9);
 #include "DepthMapping.hlsli"
 #include "OpticalDepth.hlsli"
@@ -61,13 +61,11 @@ ResolveTerms GetResolveTerms(uint2 p, float2 uv, bool filterInputs = false)
     if (o.opaqueOccluded)
     {
         o.transmission = 0; // keep the ordinary OIT/opaque result at this target
-        o.backgroundValid = InterfaceSurface.Load(int3(p, 0)).a <= 0;
+        o.backgroundValid = FrostSigma.Load(int3(p, 0)) <= 0;
         return o; // sharp refraction keeps its accepted foreground-sampling rule
     }
-    float3 frontT = SampleSurfaceTransmittance(uv, hit.r);
-    float3 interfaceT =
-        filterInputs ? InterfaceSurface.SampleLevel(LinearClamp, uv, 0).rgb : InterfaceSurface.Load(int3(p, 0)).rgb;
-    float3 q = saturate(frontT * interfaceT);
+    // Undo only foreground attenuation; the glass tint stays in B during filtering.
+    float3 q = saturate(SampleSurfaceTransmittance(uv, hit.r));
     if (Camera[7].x > 0)
         q = max(o.totalT, q);
     o.backgroundValid = Camera[7].y == 0 || min(q.r, min(q.g, q.b)) >= Camera[7].z;

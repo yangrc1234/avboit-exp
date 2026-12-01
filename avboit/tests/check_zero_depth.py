@@ -59,7 +59,7 @@ def check(folder, original=None, enabled=True):
     depth = texture(folder / "native-depth.r32f", "<f4")
     h, w = depth.shape
     interface = texture(folder / "native-interface-depth.r32f", "<f4")
-    surface = texture(folder / "native-interface-surface.rgba16f", "<f2", 4)
+    sigma = texture(folder / "native-interface-sigma.r16f", "<f2")
     b = texture(folder / "native-background.rgba16f", "<f2", 4)
     raw = (folder / "native-lut.rgba8").read_bytes()
     vw, vh, vd = struct.unpack_from("<III", raw)
@@ -154,7 +154,7 @@ def check(folder, original=None, enabled=True):
     hidden = (interface > 0) & (interface <= depth) & (quad_depth > 0) & work_domain(folder, 10)
     visible = (interface > depth) & (quad_depth > 0)
     # Sharp refraction permits foreground sampling; frost does not.
-    assert (b[hidden & (surface[:, :, 3] > 0)] == 0).all(), "Hidden frost sample still valid"
+    assert (b[hidden & (sigma > 0)] == 0).all(), "Hidden frost sample still valid"
     # A winning quad guarantees RGB-zero LUT at SceneDepth. With no visible
     # interface, B and the final HDR result must be N/A: no residual opaque
     # contribution, and no old (1-exp(-truncatedTau)) normalization factor.

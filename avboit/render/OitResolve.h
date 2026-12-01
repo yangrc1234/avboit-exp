@@ -23,7 +23,7 @@ struct OitResolveInputs
     bool lowResolutionVolumes = true;
     nvrhi::BufferHandle vertices, indices, camera, materials, warp;
     nvrhi::BufferRange vertexRange;
-    nvrhi::TextureHandle lut, opaque, interfaceDepth, interfaceSurface, interfaceOffset, screenTiles;
+    nvrhi::TextureHandle lut, opaque, interfaceDepth, frostSigma, interfaceOffset, screenTiles;
     nvrhi::TextureHandle opaqueHardwareDepth, volumeDensity, smokeVisibility, directionalColumns;
     nvrhi::BufferHandle smokeBricks, smokeSampling;
     nvrhi::BufferHandle volumeLights;

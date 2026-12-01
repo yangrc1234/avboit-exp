@@ -9,12 +9,12 @@ optimizations or promise exact agreement with the paper. See
 | Pass | Reads | Writes / work |
 |---|---|---|
 | Opaque | Scene/materials, shadow map | HDR SceneColor, Reversed-Z D32 SceneDepth |
-| Interface prepass | Special-surface geometry/materials, opaque depth | Nearest D32 interface, RGBA16F RGB transmission + sigma, RG16F offset |
 | Bounds occupancy | View-space actor bounds and material flags | Virtual Z occupancy, scalar/RGB XY masks, screen tile bits, base-level frost work mask |
 | Adaptive Z | Virtual occupancy | Compacted mapping from 2048 virtual log-depth intervals to 16/32/64/128 physical slices |
 | Physical occupancy | Bounds masks and mapping | Physical scalar/RGB occupied-slice masks |
 | Extinction clear / splat | Occupancy, transparent geometry, opaque depth | Packed integer extinction and overflow markers, atomically accumulated |
 | LUT integration | Extinction, occupancy, overflow | RGBA8 3D transmittance LUT, R32_UINT first-zero slice, candidate tile IDs and indirect draw count |
+| Interface prepass | Special-surface geometry/materials, opaque depth, scene T-LUT for ordered sections | Nearest D32 interface, R16F frost sigma, RG16F offset |
 | Zero-T depth | Candidates, first-zero slices and mapping | One indirect draw of conservative quads into SceneDepth; no PS or preparation pass |
 | OIT accumulation | All OIT geometry, SceneDepth, LUT, selected-interface depth | Full-resolution N, A, totalTau, BackN; four R11G11B10 MRTs by default |
 | B-prime resolve | Accumulations, LUT/interface and offset, opaque | RGBA16F refracted background cache, only on transparency tiles, without a pixel border |
@@ -27,7 +27,7 @@ optimizations or promise exact agreement with the paper. See
 
 The default full-resolution HDR format is R11G11B10. `--accum-half` and
 `--composition-half` are RGBA16F precision references. B and Gaussian retain alpha
-for source validity; interface alpha stores sigma. There are no I/R/q cache RTs.
+for source validity; the interface stores sigma in R16F. There are no I/R/q cache RTs.
 
 All scene, interface and shadow D32 targets use Reversed-Z: near is 1, far/clear
 is 0. Depth tests use Greater/GreaterEqual; interface selection uses strict
@@ -75,7 +75,7 @@ totalT = exp(-totalTau)
 if zeroDepthEnabled && all(T_LUT(SceneDepth) == 0): totalT = 0
 k      = (1 - totalT) / max(A, epsilon)
 I      = N * k + Opaque * totalT
-q      = max(totalT, saturate(T_LUT(interfaceDepth) * interfaceTransmission))
+q      = max(totalT, saturate(T_LUT(interfaceDepth)))
 B      = (BackN * k + Opaque * totalT) / max(q, epsilon)
 Front  = (N - BackN) * k
 D      = InterfaceOffset(p)
@@ -84,7 +84,7 @@ Bd(p)  = SampleResolvedBackground(p + D - detail)
 Result(p) = Front(p) + q(p) * Filter(Bd)(p + detail)
 ```
 
-All operations are componentwise for RGB. Keeping `BackN` avoids recovering a
+Background reconstruction divides out foreground transmission. The glass tint stays in B, so Gaussian filtering preserves uniform tint and softens spatial tint changes. All operations are componentwise for RGB. Keeping `BackN` avoids recovering a
 small background numerator by subtracting two nearly equal accumulated values.
 The lower bound `q >= totalT` prevents filtered low-resolution LUT estimates from
 amplifying the opaque contribution beyond its intended range. `q` is recomputed

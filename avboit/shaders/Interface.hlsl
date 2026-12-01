@@ -50,7 +50,7 @@ float2 SolidSphereOffset(Varyings i, float2 uv)
 }
 struct InterfaceOutput
 {
-    float4 surface : SV_Target0;
+    float sigma : SV_Target0;
     float2 offset : SV_Target1;
 };
 InterfaceOutput interfacePixel(Varyings i)
@@ -78,14 +78,11 @@ InterfaceOutput interfacePixel(Varyings i)
     if (i.flatWeight.z > 0. && all(OrderedVisibility(i.position.xy / float2(WIDTH, HEIGHT), i.depth) == 0.))
         discard;
     InterfaceOutput o;
-    float3 transmission = i.transmission;
     if (i.flatWeight.z > 0. || (i.kind == 2 && i.effect.x == 1))
     {
-        float3 alpha = i.flatWeight.z > 0. ? OrderedAlpha(i) : Opacity(i);
-        if (all(alpha <= 0.)) discard; // An uncovered shell texel cannot select the frost interface.
-        transmission = 1. - alpha;
+        if (all(Opacity(i) <= 0.)) discard; // A hole cannot select the frost interface.
     }
-    o.surface = float4(transmission, sigma);
+    o.sigma = sigma;
     if (opaqueOccluded)
     {
         o.offset = 0;

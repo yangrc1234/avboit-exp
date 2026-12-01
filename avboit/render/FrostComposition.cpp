@@ -27,7 +27,7 @@ void FrostComposition::Create(nvrhi::IDevice *device, const FrostCompositionInpu
                     .addItem(B::Texture_SRV(3, inputs.sceneColor))
                     .addItem(B::Texture_SRV(30, inputs.screenTiles))
                     .addItem(B::Texture_SRV(7, inputs.interfaceDepth))
-                    .addItem(B::Texture_SRV(8, inputs.interfaceSurface))
+                    .addItem(B::Texture_SRV(8, inputs.frostSigma))
                     .addItem(B::Texture_SRV(13, inputs.backgroundPyramid))
                     .addItem(B::Texture_SRV(14, inputs.interfaceOffset))
                     .addItem(B::Texture_SRV(27, inputs.sharpBackground))
