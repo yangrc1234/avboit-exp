@@ -62,9 +62,16 @@ void BuildSceneActors(unsigned emissiveFirst, unsigned emissiveEnd)
         a.name += " / " + std::to_string(actors.size());
         a.lower = {1e30f, 1e30f, 1e30f};
         a.upper = {-1e30f, -1e30f, -1e30f};
+        auto nextSection = std::upper_bound(sectionFirstRecords.begin(), sectionFirstRecords.end(), first);
         for (unsigned v = first; v < end; v += 4)
         {
-            vertices[v + 1][3] = float(a.material);
+            if (nextSection != sectionFirstRecords.end() && *nextSection == v)
+            {
+                materials.entries.push_back(imported.at(unsigned(vertices[v + 1][3])));
+                ++a.materialCount;
+                ++nextSection;
+            }
+            vertices[v + 1][3] = float(a.material + a.materialCount - 1);
             if (kind >= 5)
             {
                 // Material import consumed these RGB lanes. Store OBB axes;
@@ -537,7 +544,7 @@ void DrawVolumeLod()
 // Rebuilding fixture geometry changes numeric IDs. Match retained actors by rest pose
 // and material kind, then remap the optional nested-shell anchor through that match.
 void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const avboit::MaterialTable &oldMaterials,
-                          int selection)
+                          int selection, unsigned selectedSection)
 {
     std::vector<int> remap(previous.size(), -1);
     for (unsigned i = 0; i < actors.size(); ++i)
@@ -547,7 +554,7 @@ void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const
         {
             const auto &old = previous[j];
             const bool mesh = a.endRecord > a.firstRecord;
-            if (remap[j] >= 0 || old.type != a.type || old.homePosition != a.homePosition ||
+            if (remap[j] >= 0 || old.type != a.type || old.materialCount != a.materialCount || old.homePosition != a.homePosition ||
                 old.endRecord - old.firstRecord != a.endRecord - a.firstRecord ||
                 (mesh && oldMaterials.entries[old.material].kind != materials.entries[a.material].kind))
                 continue;
@@ -559,7 +566,7 @@ void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const
             a.animate = old.animate;
             a.vdb = old.vdb;
             if (mesh)
-                materials.entries[a.material] = oldMaterials.entries[old.material];
+                std::copy_n(oldMaterials.entries.begin() + old.material, a.materialCount, materials.entries.begin() + a.material);
             ApplyActorTransform(i);
             break;
         }
@@ -568,12 +575,19 @@ void RestoreFixtureActors(const std::vector<avboit::SceneActor> &previous, const
     {
         if (remap[j] < 0 || previous[j].endRecord == previous[j].firstRecord)
             continue;
-        auto &anchor = materials.entries[actors[remap[j]].material].flatAnchorActor;
-        if (anchor >= 0)
-            anchor = remap.at(anchor);
+        const auto &actor = actors[remap[j]];
+        for (unsigned section = 0; section < actor.materialCount; ++section)
+        {
+            auto &anchor = materials.entries[actor.material + section].flatAnchorActor;
+            if (anchor >= 0)
+                anchor = remap.at(anchor);
+        }
     }
     if (selection >= 0 && size_t(selection) < remap.size() && remap[selection] >= 0)
+    {
         SelectActor(remap[selection]);
+        selectedMaterial += int(selectedSection);
+    }
     interfaceSelectionDirty = shadowDirty = true;
 }
 
@@ -720,16 +734,30 @@ void DrawActorEditor()
     }
     else if (selectedMaterial >= 0 && unsigned(selectedMaterial) < materials.entries.size())
     {
+        if (a.materialCount > 1)
+        {
+            auto sectionLabel = [&](unsigned slot) {
+                const auto pattern = materials.entries[a.material + slot].surfacePattern;
+                return std::to_string(slot) + (pattern == 1 ? " / Noise shell" : pattern == 2 ? " / Striped core" : "");
+            };
+            if (ImGui::BeginCombo("Material section", sectionLabel(unsigned(selectedMaterial) - a.material).c_str()))
+            {
+                for (unsigned slot = 0; slot < a.materialCount; ++slot)
+                    if (ImGui::Selectable(sectionLabel(slot).c_str(), selectedMaterial == int(a.material + slot)))
+                        selectedMaterial = int(a.material + slot);
+                ImGui::EndCombo();
+            }
+        }
         avboit::DrawMaterialEditor(materials, MaterialDefaults(), selectedMaterial);
         auto &ordering = materials.entries[selectedMaterial];
         if (ordering.kind == 2)
         {
             bool ordered = ordering.orderedLayer >= 0;
             if (ImGui::Checkbox("Ordered alpha blending", &ordered))
-                ordering.orderedLayer = ordered ? 0 : -1;
+                ordering.orderedLayer = ordered ? selectedMaterial - int(a.material) : -1;
             if (ordered)
             {
-                ImGui::SliderInt("Draw order (later on top)", &ordering.orderedLayer, 0, 31);
+                ImGui::SliderInt("Section order (later on top)", &ordering.orderedLayer, 0, 31);
                 ImGui::TextDisabled("Scalar alpha. Reads scene T-LUT; skips extinction splat.");
             }
         }

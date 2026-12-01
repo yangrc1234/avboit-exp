@@ -117,6 +117,7 @@ class NativeViewer : public app::IRenderPass
     unsigned volumeSampleFrame = 0;
     bool taaEnabled = true;
     std::unique_ptr<avboit::TemporalAA> temporalAA;
+    int initialHiddenActor = -1;
     float initialVolumeExtinction = -1.f, initialShellOffset = 0;
     int vdbStack = 1;
     bool flattenShell = true;
@@ -289,7 +290,7 @@ class NativeViewer : public app::IRenderPass
     bool normalSphere = false;
     avboit::MaterialTable materials;
     nvrhi::BufferHandle materialBuffer;
-    std::vector<unsigned> objectFirstRecords, objectMaterials;
+    std::vector<unsigned> objectFirstRecords, objectMaterials, sectionFirstRecords;
     std::vector<F4> uploadedMaterials;
     int selectedMaterial = 0, selectedActor = -1;
 #include "sample/ActorEditor.inl"
@@ -328,8 +329,9 @@ class NativeViewer : public app::IRenderPass
     void UpdateCamera()
     {
         float theta = 0;
-        for (unsigned index : objectMaterials)
-            theta = std::max(theta, materials.Resolve(index, MaterialDefaults()).FrostTheta());
+        for (unsigned object = 0; object < objectCount; ++object)
+            for (unsigned slot = 0; slot < actors[object].materialCount; ++slot)
+                theta = std::max(theta, materials.Resolve(actors[object].material + slot, MaterialDefaults()).FrostTheta());
         auto flatDepth = [&](unsigned materialIndex)
         {
             auto m = materials.Resolve(materialIndex, MaterialDefaults());
@@ -346,14 +348,13 @@ class NativeViewer : public app::IRenderPass
         float towardBins = 0, awayBins = 0;
         for (unsigned object = 0; object < objectCount; ++object)
             if (actors[object].enabled)
-            {
-                const float offset =
-                    flatDepth(objectMaterials[object]) > 0
-                        ? 1.f
-                        : materials.Resolve(objectMaterials[object], MaterialDefaults()).OitCameraOffsetBins();
-                towardBins = std::max(towardBins, std::ceil(offset));
-                awayBins = std::max(awayBins, std::ceil(-offset));
-            }
+                for (unsigned slot = 0; slot < actors[object].materialCount; ++slot)
+                {
+                    unsigned index = actors[object].material + slot;
+                    const float offset = flatDepth(index) > 0 ? 1.f : materials.Resolve(index, MaterialDefaults()).OitCameraOffsetBins();
+                    towardBins = std::max(towardBins, std::ceil(offset));
+                    awayBins = std::max(awayBins, std::ceil(-offset));
+                }
         hasCameraOffsets = towardBins > 0 || awayBins > 0;
         auto gpuMaterials = materials.GpuRecords(MaterialDefaults());
         for (unsigned m = 0; m < materials.entries.size(); ++m)
@@ -478,16 +479,15 @@ class NativeViewer : public app::IRenderPass
             auto ordered = [&](const avboit::GeometryDraw &d) { return materials.entries[d.material].orderedLayer >= 0; };
             std::copy_if(geometryDraws.begin(), geometryDraws.end(), std::back_inserter(orderedDraws), ordered);
             geometryDraws.erase(std::remove_if(geometryDraws.begin(), geometryDraws.end(), ordered), geometryDraws.end());
-            std::sort(orderedDraws.begin(), orderedDraws.end(), [&](const auto &a, const auto &b) {
-                return std::tie(materials.entries[a.material].orderedLayer, a.actor, a.material) <
-                       std::tie(materials.entries[b.material].orderedLayer, b.actor, b.material);
-            });
             interfaceSelectionDirty = false;
             interfaceFrostEnabled = useFrost;
         }
         projected[2][2] = float(fullBlur && useFrost ? 1u : 0u);
         projected[2][3] = float(maxBlurMip);
         UploadSmokeFrame();
+        unsigned extraBound = objectCount;
+        projected.resize(bounds.size() + 2 * sectionFirstRecords.size());
+        projected[2][1] = float(objectCount + sectionFirstRecords.size());
         for (unsigned object = 0; object < objectCount; ++object)
         {
             const auto &actor = actors[object];
@@ -497,25 +497,15 @@ class NativeViewer : public app::IRenderPass
             if (!actor.enabled || (support && support->axisLo[0] > support->axisHi[0]))
             {
                 // Empty behind-camera bounds are rejected by occupancy rasterization.
-                projected[3 + object * 2] = {0, 0, -2, 0};
-                projected[4 + object * 2] = {0, 0, -1, 0};
+                for (unsigned slot = 0; slot < actor.materialCount; ++slot)
+                {
+                    const unsigned bound = slot == 0 ? object : extraBound++;
+                    projected[3 + bound * 2] = {0, 0, -2, 0};
+                    projected[4 + bound * 2] = {0, 0, -1, 0};
+                }
                 continue;
             }
             auto lower = animatedBounds[3 + object * 2], upper = animatedBounds[4 + object * 2];
-            auto material = materials.Resolve(objectMaterials[object], MaterialDefaults());
-            // UVs clamp to screen edges. Unbounded analytic sphere refraction
-            // therefore schedules full-screen Gaussian outputs, not a clipped effect.
-            float displacement = std::min(material.MaximumDisplacement(), float(std::max(Width, Height)));
-            const bool hasFrost = useFrost && material.FrostTheta() > 0;
-            float objectSigma = std::min(sigmaCeiling, .5f * (1440.f / 1.15470054f) * material.FrostTheta());
-            unsigned objectMip = 0;
-            while (hasFrost && objectMip < maxBlurMip &&
-                   chain.VarianceAt(objectMip) < std::pow(objectSigma * 1.001f, 2.f))
-                ++objectMip;
-            // Mark special-surface kinds without expanding their screen bounds.
-            projected[3 + object * 2][3] = float(((support || material.value.ScalarExtinction()) ? 0u : 1u) | (hasFrost ? 2u : 0u) |
-                                                 ((!hasFrost && displacement > 0) ? 4u : 0u) | (objectMip << 3));
-            projected[4 + object * 2][3] = material.value.orderedLayer >= 0 ? -1.f : flatDepth(objectMaterials[object]);
             F3 low = {1e30f, 1e30f, 1e30f}, high = {-1e30f, -1e30f, -1e30f};
             if (std::find(viewObjects.begin(), viewObjects.end(), object) != viewObjects.end())
             {
@@ -543,12 +533,34 @@ class NativeViewer : public app::IRenderPass
                         high[axis] = std::max(high[axis], v);
                     }
                 }
-            for (unsigned j = 0; j < 3; ++j)
+            // All sections share the transform and depth sort key. Each keeps its own occupancy flags.
+            for (unsigned slot = 0; slot < actor.materialCount; ++slot)
             {
-                projected[3 + object * 2][j] = low[j];
-                projected[4 + object * 2][j] = high[j];
+                const unsigned index = actor.material + slot;
+                const unsigned bound = slot == 0 ? object : extraBound++;
+                auto &lo = projected[3 + bound * 2];
+                auto &hi = projected[4 + bound * 2];
+                lo = {low[0], low[1], low[2], 0};
+                hi = {high[0], high[1], high[2], 0};
+                auto material = materials.Resolve(index, MaterialDefaults());
+                // UVs clamp to screen edges. Unbounded analytic sphere refraction
+                // therefore schedules full-screen Gaussian outputs, not a clipped effect.
+                float displacement = std::min(material.MaximumDisplacement(), float(std::max(Width, Height)));
+                const bool hasFrost = useFrost && material.FrostTheta() > 0;
+                float objectSigma = std::min(sigmaCeiling, .5f * (1440.f / 1.15470054f) * material.FrostTheta());
+                unsigned objectMip = 0;
+                while (hasFrost && objectMip < maxBlurMip &&
+                       chain.VarianceAt(objectMip) < std::pow(objectSigma * 1.001f, 2.f))
+                    ++objectMip;
+                // Mark special-surface kinds without expanding their screen bounds.
+                lo[3] = float(((support || material.value.ScalarExtinction()) ? 0u : 1u) | (hasFrost ? 2u : 0u) |
+                                                     ((!hasFrost && displacement > 0) ? 4u : 0u) | (objectMip << 3));
+                hi[3] = material.value.orderedLayer >= 0 ? -1.f : flatDepth(index);
             }
         }
+        avboit::SortOrderedSections(orderedDraws, materials, [&](unsigned actor) {
+            return .5f * (projected[3 + actor * 2][2] + projected[4 + actor * 2][2]);
+        });
         commands->writeBuffer(cameraBuffer, camera.data(), sizeof(camera));
         commands->writeBuffer(boundsBuffer, projected.data(), projected.size() * 16);
     }
@@ -1199,6 +1211,7 @@ class NativeViewer : public app::IRenderPass
         }
     }
     void SetVolumeScattering(int octaves) { volumeScattering.octaves = octaves; }
+    void SetInitialHiddenActor(int index) { initialHiddenActor = index; }
     void SetInitialVolumeExtinction(float value) { initialVolumeExtinction = value; }
     void SetDirectionalLighting(bool direct, bool gi, float intensity)
     {
@@ -1919,6 +1932,8 @@ class NativeViewer : public app::IRenderPass
                 const auto previousActors = rebuildFixtureActors ? actors : std::vector<avboit::SceneActor>{};
                 const auto previousMaterials = rebuildFixtureActors ? materials : avboit::MaterialTable{};
                 const int previousSelection = selectedActor;
+                const unsigned previousSection = previousSelection >= 0 && actors[previousSelection].materialCount > 1
+                                                     ? unsigned(selectedMaterial) - actors[previousSelection].material : 0;
                 vertices.clear();
                 bounds.clear();
                 objectFirstRecords.clear();
@@ -1932,7 +1947,7 @@ class NativeViewer : public app::IRenderPass
                 Init();
                 if (rebuildFixtureActors)
                 {
-                    RestoreFixtureActors(previousActors, previousMaterials, previousSelection);
+                    RestoreFixtureActors(previousActors, previousMaterials, previousSelection, previousSection);
                     rebuildFixtureActors = false;
                 }
             }
@@ -2058,12 +2073,13 @@ class NativeViewer : public app::IRenderPass
         }
         viewVertexRanges.clear();
         viewObjects.clear();
+        sectionFirstRecords.clear();
         for (const auto &q : fixture.opaque)
             Quad(q.center, q.x, q.y, q.color, q.transmission, q.kind, false);
         opaqueVertices = unsigned(vertices.size() / 4);
         if (stressPreset == 26 || stressPreset == 32 || stressPreset == 34 || stressPreset == 35)
         {
-            // Each pair has separate inner and outer actors/materials/draws.
+            // The ordered fixture uses one actor per pair, with a material slot for each section.
             // The magazine and cube cases vary yaw; the noise shell varies its gap.
             const float gaps[] = {0.f, .01f, .05f};
             for (unsigned pair = 0; pair < 3; ++pair)
@@ -2071,15 +2087,20 @@ class NativeViewer : public app::IRenderPass
                 {
                     F3 center = {(float(pair) - 1.f) * 1.9f, useSponza ? 1.75f : 0.f, 4.5f};
                     unsigned first = unsigned(vertices.size());
-                    objectFirstRecords.push_back(first);
+                    if (stressPreset == 35 && layer == 1)
+                        sectionFirstRecords.push_back(first);
+                    else
+                        objectFirstRecords.push_back(first);
                     if (stressPreset == 34 || stressPreset == 35)
                         avboit::AppendFoldedMagazine(vertices, center, stressPreset == 35 ? 30.f : 15.f + float(pair) * 30.f, layer == 1);
                     else if (stressPreset == 32)
                         avboit::AppendLayeredCube(vertices, center, float(pair) * 30.f, layer == 1);
                     else
                         avboit::AppendLayeredModel(vertices, center, gaps[pair], layer == 1);
+                    if (stressPreset == 35 && layer == 0)
+                        continue;
                     F3 lower = {1e30f, 1e30f, 1e30f}, upper = {-1e30f, -1e30f, -1e30f};
-                    for (unsigned v = first; v < vertices.size(); v += 4)
+                    for (unsigned v = objectFirstRecords.back(); v < vertices.size(); v += 4)
                         for (unsigned c = 0; c < 3; ++c)
                         {
                             lower[c] = std::min(lower[c], vertices[v][c]);
@@ -2240,8 +2261,8 @@ class NativeViewer : public app::IRenderPass
             const char *gaps[] = {"0 cm", "1 cm", "5 cm"};
             for (unsigned index = 0; index < 6; ++index)
             {
-                auto &actor = actors[index];
-                auto &material = materials.entries[actor.material];
+                auto &actor = actors[stressPreset == 35 ? index / 2 : index];
+                auto &material = materials.entries[actor.material + (stressPreset == 35 ? index % 2 : 0)];
                 bool outer = (index & 1u) != 0;
                 actor.name = std::string(outer ? "Noise shell / " : "Inner model / ") + gaps[index / 2];
                 if (stressPreset == 32)
@@ -2254,11 +2275,12 @@ class NativeViewer : public app::IRenderPass
                 if (stressPreset == 35)
                 {
                     const char *placement[] = {"Left / AVBOIT", "Center / ordered", "Right / ordered + smoke"};
-                    actor.name = std::string(placement[index / 2]) + (outer ? " / frost shell" : " / striped core");
+                    actor.name = placement[index / 2];
                     material.orderedLayer = index < 2 ? -1 : int(outer);
                     material.cameraOffsetBins = 0;
                     float t = outer ? .14f : .08f;
                     material.transmission = {t, t, t, outer ? .55f : 0.f};
+                    if (outer) continue; // Both sections share the actor-local pattern coordinates.
                 }
                 for (unsigned v = actor.firstRecord; v < actor.endRecord; v += 4)
                     for (unsigned c = 0; c < 3; ++c)
@@ -2272,6 +2294,8 @@ class NativeViewer : public app::IRenderPass
         }
         materialBuffer = Buffer(unsigned(materials.entries.size() * avboit::MaterialTable::GpuRecordCount * 16),
                                 nvrhi::Format::RGBA32_FLOAT, false, "Actor material table");
+        if (initialHiddenActor >= 0 && size_t(initialHiddenActor) < actors.size())
+            actors[initialHiddenActor].enabled = false;
         actorGeometryDirty = false;
         actorGizmo.Reset();
         selectedActor = -1;
@@ -2284,7 +2308,7 @@ class NativeViewer : public app::IRenderPass
             }
         if (!objectMaterials.empty())
         {
-            unsigned initialActor = stressPreset == 35 ? 3u : stressPreset == 26 || stressPreset == 32 ? 1u : 0u;
+            unsigned initialActor = stressPreset == 35 ? 1u : stressPreset == 26 || stressPreset == 32 ? 1u : 0u;
             for (unsigned actor = 0; actor < objectMaterials.size(); ++actor)
                 if (stressPreset != 35 && materials.entries[objectMaterials[actor]].kind >= 5)
                 {
@@ -2292,9 +2316,10 @@ class NativeViewer : public app::IRenderPass
                     break;
                 }
             SelectActor(initialActor);
+            if (stressPreset == 35) ++selectedMaterial; // Open the frost shell section.
         }
         vertexBuffer = Buffer(unsigned(vertices.size() * 16), nvrhi::Format::RGBA32_FLOAT, false, "Scene vertices");
-        boundsBuffer = Buffer(unsigned(bounds.size() * 16), nvrhi::Format::RGBA32_FLOAT, false, "Scene bounds");
+        boundsBuffer = Buffer(unsigned((bounds.size() + 2 * sectionFirstRecords.size()) * 16), nvrhi::Format::RGBA32_FLOAT, false, "Scene bounds");
         interfaceIndexBuffer = device->createBuffer(nvrhi::BufferDesc()
                                                         .setByteSize(std::max(4u, transparentVertices * 4))
                                                         .setIsIndexBuffer(true)
@@ -2394,7 +2419,7 @@ class NativeViewer : public app::IRenderPass
         inputs.height = Height;
         inputs.volumeWidth = volumeWidth;
         inputs.volumeHeight = volumeHeight;
-        inputs.objectCount = objectCount;
+        inputs.objectCount = objectCount + unsigned(sectionFirstRecords.size());
         inputs.marchHeatmap = marchHeatmap;
         if (vdbCompute && SmokeShaderMode() == 4 && !stochasticSmokeFilter && quadVolumeT && !accumulationAudit)
         {
@@ -3347,6 +3372,7 @@ int main(int argc, const char **argv)
         viewer.SetVolumeViews(o.vdbProxyStencil, o.vdbRayHull, o.vdbCompute, o.vdbNearRayLod, o.vdbQuarterReference, o.vdbSharedLighting, o.marchHeatmap, o.showSkippedSteps);
         viewer.SetAccumulationAudit(o.accumulationAudit);
         viewer.SetVolumeLutSkip(o.volumeLutSkip, o.volumeMarchStats, o.volumeReferenceSampling);
+        viewer.SetInitialHiddenActor(o.hiddenActor);
         viewer.SetInitialVolumeExtinction(o.initialVolumeExtinction);
         viewer.SetDirectionalLighting(o.vdbColumns, o.directionalGi, o.volumeGiIntensity);
         viewer.SetVdbStack(o.vdbStack);

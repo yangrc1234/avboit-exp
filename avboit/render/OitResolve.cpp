@@ -14,7 +14,6 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
     m_backgroundPass = {};
     m_lowAccumulation = {};
     m_upsample = {};
-    m_additiveUpsample = {};
     m_lowPipelines.clear();
     m_proxyMark = nullptr;
     m_proxyStencil = nullptr;
@@ -329,14 +328,6 @@ void OitResolve::Create(nvrhi::IDevice *device, const OitResolveInputs &inputs)
                    .addItem(B::Texture_SRV(7, inputs.interfaceDepth))
                    .addItem(B::Texture_SRV(30, inputs.screenTiles)),
                inputs.backgroundVertex, inputs.upsamplePixel, false);
-        m_additiveUpsample = m_upsample;
-        auto upsampleDesc = m_upsample.pipeline->getDesc();
-        for (unsigned rt = 0; rt < 4; ++rt)
-            upsampleDesc.renderState.blendState.targets[rt].setBlendEnable(true)
-                .setSrcBlend(nvrhi::BlendFactor::One).setDestBlend(nvrhi::BlendFactor::One);
-        m_additiveUpsample.pipeline = device->createGraphicsPipeline(upsampleDesc, m_upsample.framebuffer->getFramebufferInfo());
-        if (!m_additiveUpsample.pipeline)
-            throw std::runtime_error("Additive volume upsample pipeline");
     }
     else
         m_lowTargets = {};
@@ -462,9 +453,7 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
         // Seed the cleared targets with one VDB. Additional actors use additive OM
         // blending, including overlapping volumes. No packed UAV loads are needed.
         const GeometryDraw *computed = nullptr;
-        // The compute path overwrites full-resolution targets. With ordered draws already in them,
-        // use the existing additive volume PS. Half-resolution compute still seeds its own targets.
-        if (m_marchPipeline && low == bool(m_lowAccumulation.framebuffer) && (low || orderedDraws.empty()))
+        if (m_marchPipeline && low == bool(m_lowAccumulation.framebuffer))
         {
             for (const auto &draw : draws)
                 if (m_computeMaterials.at(draw.material))
@@ -576,8 +565,6 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
                 nvrhi::DrawArguments().setStartIndexLocation(draw.firstIndex).setVertexCount(draw.indexCount));
         }
     };
-    if (!orderedDraws.empty() && !m_marchHeatmap)
-        drawPass(false, true);
     bool hasLow = false;
     for (const auto &draw : draws)
         hasLow |= !m_lowPipelines.empty() && m_lowPipelines.at(draw.material);
@@ -597,11 +584,13 @@ void OitResolve::RecordAccumulation(nvrhi::ICommandList *commands, const std::ve
         if (hasLow)
             // Reuse the occupancy-produced transparency tiles. Empty tiles
             // collapse in the VS; untouched full-resolution targets stay clear.
-            (orderedDraws.empty() ? m_upsample : m_additiveUpsample).Record(commands, 6, m_screenTileCount);
+            m_upsample.Record(commands, 6, m_screenTileCount);
     }
     {
         AVBOIT_GPU_SCOPE(commands, "Full-resolution accumulation", timing.fullResolution);
         drawPass(false);
+        if (!orderedDraws.empty() && !m_marchHeatmap)
+            drawPass(false, true);
     }
     if (firstClassify && timing.classify)
     {

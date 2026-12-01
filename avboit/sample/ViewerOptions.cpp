@@ -194,6 +194,8 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
         }
         else if (arg == "--volume-ms-octaves")
             options.volumeScatteringOctaves = ReadInteger(arg, value(), 0, 3);
+        else if (arg == "--hide-actor")
+            options.hiddenActor = int(ReadInteger(arg, value(), 0, 65535));
         else if (arg == "--volume-extinction")
             options.initialVolumeExtinction = ReadFloat(arg, value(), 0.f, 128.f);
         else if (arg == "--smoke-frame")
@@ -388,6 +390,7 @@ Scene and materials:
   --volume-temporal-dither  Animate raymarch sample phases (requires final TAA)
   --volume-upsample-test   Headless static/moving bilateral captures (enables half-res + TAA)
   --volume-ms-octaves 0..3 Additional scattering octaves (default 2; 0: single)
+  --hide-actor N              Start with this zero-based actor hidden (capture comparison)
   --volume-extinction N    Initial volume material extinction, 0..128 per world unit
   --scalar-volume-gi         Use scalar occlusion for indirect light
   --volume-gi-intensity N    Mean incident volume GI (default 0.035)

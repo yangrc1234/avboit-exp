@@ -72,7 +72,6 @@ class OitResolve
     std::vector<nvrhi::GraphicsPipelineHandle> m_lowPipelines;
     nvrhi::BufferHandle m_indices;
     std::vector<nvrhi::GraphicsPipelineHandle> m_accumulationPipelines, m_orderedPipelines;
-    Pass m_additiveUpsample;
     nvrhi::TextureHandle m_proxyStencil;
     nvrhi::GraphicsPipelineHandle m_proxyMark;
     nvrhi::TextureHandle m_cornerLight;

@@ -1,37 +1,46 @@
 # SPDX-License-Identifier: MIT
 """Verify the ordered shell's LUT exclusion, alpha blend and frost split on the GPU."""
 
+from itertools import product
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from capture_utils import texture
+from capture_utils import texture, view_depth
 
 
 def main():
     root = Path(__file__).resolve().parents[2]
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        subprocess.run(
-            [
-                root / "bin/avboit_viewer.exe",
-                "--headless",
-                "--stress",
-                "35",
-                "--accum-half",
-                "--no-taa",
-                "--render-width",
-                "2560",
-                "--render-height",
-                "1440",
-            ],
-            cwd=folder,
-            check=True,
-        )
-        with (folder / "native-lut.rgba8").open("rb") as f:
-            w, h, slices = map(int, np.fromfile(f, "<u4", 3))
-            lut = np.fromfile(f, "u1").reshape(slices, h, w, 4)[..., :3]
+
+        def capture(*options):
+            subprocess.run(
+                [
+                    root / "bin/avboit_viewer.exe",
+                    "--headless",
+                    "--stress",
+                    "35",
+                    "--accum-half",
+                    "--no-taa",
+                    "--render-width",
+                    "2560",
+                    "--render-height",
+                    "1440",
+                    *options,
+                ],
+                cwd=folder,
+                check=True,
+            )
+
+        def read_lut():
+            with (folder / "native-lut.rgba8").open("rb") as f:
+                w, h, slices = map(int, np.fromfile(f, "<u4", 3))
+                return np.fromfile(f, "u1").reshape(slices, h, w, 4)[..., :3]
+
+        capture("--volume-extinction", "0.25")
+        lut = read_lut()
         # Rays through the AVBOIT control, the isolated ordered pair, and the foreground smoke volume.
         assert lut[:, 83:97, 90:99].min() < 255
         assert lut[:, 83:97, 156:165].min() == 255
@@ -47,6 +56,60 @@ def main():
         # T_scene = 1. Over-blending D must give 1 - product(1-alpha), while tau adds.
         assert np.max(np.abs(d + np.expm1(-tau))) < 0.005
         assert (center("back-numerator") > 0).mean() > 0.2
+
+        # Use the unobscured right shell to locate the *same geometry* in both dense-smoke captures.
+        roi = np.s_[360:1080, 1600:2050]
+        depth = texture(folder / "native-interface-depth.r32f", "<f4", 1)[roi][..., 0]
+        y, x = np.nonzero(depth > 0)
+        z = view_depth(depth[y, x])
+        y, x = y + 360, x + 1600
+
+        def snapshots(ys, xs):
+            names = [
+                "numerator.raw",
+                "denominator.raw",
+                "total-tau.raw",
+                "back-numerator.raw",
+                "composition.rgba16f",
+            ]
+            return {
+                name: texture(folder / ("native-" + name), "<f2", 4)[ys, xs, :3] for name in names
+            }
+
+        for resolution, quads in product(
+            ("--volume-half-res", "--volume-full-res"), ("--no-zero-depth", "--zero-depth")
+        ):
+            options = ("--volume-extinction", "128", resolution, quads)
+            capture(*options)
+            lut = read_lut()
+            warp = np.fromfile(folder / "native-warp.u32", "<u4")
+            v = np.clip(np.log1p(z) / np.log(81) * warp[0], 0, warp[0] - 0.0001)
+            entry = warp[2 + v.astype(int)]
+            mapped = (entry >> 3) + (v % 1) * (entry & 1)
+            # All eight hardware filter taps are zero: no threshold or edge rounding ambiguity.
+            x0 = np.floor((x + 0.5) * lut.shape[2] / 2560 - 0.5).astype(int)
+            y0 = np.floor((y + 0.5) * lut.shape[1] / 1440 - 0.5).astype(int)
+            z0 = mapped.astype(int)
+            closed = np.ones_like(z0, dtype=bool)
+            for dz, dy, dx in np.ndindex(2, 2, 2):
+                closed &= (lut[np.minimum(z0 + dz, len(lut) - 1), y0 + dy, x0 + dx] == 0).all(
+                    axis=1
+                )
+            assert closed.sum() > 5000, closed.sum()
+            ys, xs = y[closed], x[closed]
+            assert not texture(folder / "native-interface-depth.r32f", "<f4", 1)[ys, xs].any()
+            shown = snapshots(ys, xs)
+            capture(*options, "--hide-actor", "2")
+            hidden = snapshots(ys, xs)
+            for name in shown:
+                assert np.array_equal(shown[name], hidden[name]), (
+                    resolution,
+                    name,
+                    np.max(abs(shown[name] - hidden[name])),
+                )
+            print(
+                f"{resolution} {quads}: {len(xs)} closed shell pixels matched with the actor hidden"
+            )
 
 
 if __name__ == "__main__":

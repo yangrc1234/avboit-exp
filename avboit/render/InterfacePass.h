@@ -10,12 +10,12 @@ namespace avboit
 struct InterfaceInputs
 {
     unsigned width = 0, height = 0;
-    nvrhi::BufferHandle vertices, camera, materials, indices;
+    nvrhi::BufferHandle vertices, camera, materials, indices, depthWarp;
     nvrhi::BufferRange vertexRange;
     nvrhi::TextureHandle opaqueColorDepth;
     nvrhi::TextureHandle opaqueHardwareDepth;
-    nvrhi::TextureHandle frostNormal;
-    nvrhi::SamplerHandle frostSampler;
+    nvrhi::TextureHandle frostNormal, transmittance;
+    nvrhi::SamplerHandle frostSampler, linear;
     std::vector<MaterialShaders> materialShaders;
 };
 

@@ -59,6 +59,9 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     interfaceInputs.materials = inputs.materials;
     interfaceInputs.opaqueColorDepth = inputs.opaqueColorDepth;
     interfaceInputs.materialShaders = inputs.materialShaders;
+    interfaceInputs.depthWarp = m_volume.Warp();
+    interfaceInputs.transmittance = m_volume.Transmittance();
+    interfaceInputs.linear = inputs.linear;
     interfaceInputs.frostNormal = inputs.frostNormal;
     interfaceInputs.frostSampler = inputs.frostSampler;
     m_interface.Create(device, interfaceInputs);
@@ -192,7 +195,6 @@ void TransparencyPipeline::Record(nvrhi::ICommandList *commands, const Transpare
         AVBOIT_GPU_SCOPE(commands, name, route(stage));
         record();
     };
-    pass(Stage::Interface, "Interface prepass", [&] { m_interface.Record(commands, frame.interfaceDraws); });
     pass(Stage::Bounds, "Bounds occupancy / frost masks",
          [&]
          {
@@ -207,6 +209,7 @@ void TransparencyPipeline::Record(nvrhi::ICommandList *commands, const Transpare
          [&] { m_volume.RecordSplat(commands, frame.geometryDraws); });
     pass(Stage::Integration, "Transmittance LUT integration",
          [&] { m_volume.RecordIntegration(commands, frame.denseExtinction, frame.lutMinFilter); });
+    pass(Stage::Interface, "Interface prepass", [&] { m_interface.Record(commands, frame.interfaceDraws); });
     pass(Stage::ZeroDepth, "Zero-T indirect depth draw / VS neighborhood rejection",
          [&] { m_zero.RecordDepth(commands, frame.zeroDepth); });
     m_resolve.RecordAccumulation(commands, frame.geometryDraws, frame.orderedDraws, frame.activeBrickCount,

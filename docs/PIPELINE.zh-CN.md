@@ -76,7 +76,13 @@ B 生成与最终合成共用这个判断；闭合的射线跳过 opaque 颜色�
 Depth test 选择最近表面，同时输出这张表面的 T、sigma、offset。普通零 sigma/零 offset 透明材质
 不占特殊界面。被 opaque 遮挡的特殊表面深度仍保留，用于后续排除 frost 的前景源。
 
-随后只做一遍完整 accumulation。每个片元正常写 N、A、totalTau；根据 InterfaceDepth，
+有序材质实验将内芯和外壳作为同一个 Actor 的两个 section。普通 OIT 累积和烟雾上采样完成后，
+有序 Actor 按视空间中心深度从远到近提交，每个 Actor 内按 section 顺序做 alpha 混合。
+有序 section 只读取其他物体生成的 T-LUT。界面预绘在 LUT 积分后执行；它和有序累积都在片元几何深度
+检查透射率。RGB 全零时丢弃片元，避免浓烟后的外壳通过颜色、磨砂或半分辨率深度引导留下轮廓。
+部分透射时使用最大透射通道缩放目标混合的 alpha，前后交叠仍是近似。
+
+普通材质每个片元只做一遍 accumulation。每个片元正常写 N、A、totalTau；根据 InterfaceDepth，
 界面后方的片元额外写 BackN，前方/界面自身写零。几何球使用单面剔除，后半球不作为额外透明层。
 
 ```text

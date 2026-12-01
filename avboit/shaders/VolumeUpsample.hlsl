@@ -41,9 +41,10 @@ Accumulation upsamplePixel(float4 position : SV_Position)
         float z = LoadOpaqueViewDepth(guide);
         float iz = InterfaceDepth.Load(int3(guide, 0));
         float error = GuideError(z, opaque);
-        error += ((iz > 0.) != (interfaceZ > 0.))
-                     ? 1000.
-                     : (interfaceZ > 0. ? GuideError(ViewDepthFromDevice(iz), ViewDepthFromDevice(interfaceZ)) : 0.);
+        // Only a destination with a visible interface consumes the front/back split.
+        // Else reconstruct total smoke using opaque depth alone, even if a neighbor sees glass.
+        if (interfaceZ > 0.)
+            error += iz > 0. ? GuideError(ViewDepthFromDevice(iz), ViewDepthFromDevice(interfaceZ)) : 1000.;
         float2 delta = float2(taps[j]) - location;
         float distanceSquared = dot(delta, delta);
         float spatial = (offset.x ? f.x : 1. - f.x) * (offset.y ? f.y : 1. - f.y);

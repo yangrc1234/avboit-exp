@@ -65,6 +65,7 @@ struct ViewerOptions
     bool lowResolutionVolumes = true, temporalVolumeDithering = false;
     bool volumeUpsampleTest = false;
     int volumeScatteringOctaves = 2;
+    int hiddenActor = -1;
     float initialVolumeExtinction = -1.f, shellOffsetBins = 0;
     bool vdbColumns = false, directionalGi = true;
     float volumeGiIntensity = .035f;

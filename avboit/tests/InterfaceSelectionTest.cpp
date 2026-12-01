@@ -64,5 +64,20 @@ int main()
                 check(unsigned(submitted[(index + 3) * 4 + 2][3]) == draw.actor);
             }
     }
+    materials.entries = {frost, frost, frost, frost};
+    for (unsigned i = 0; i < 4; ++i)
+        materials.entries[i].orderedLayer = (i % 2 == 0) ? 1 : 0;
+    std::vector<GeometryDraw> sections = {{0, 0}, {1, 2}, {1, 3}, {0, 1}};
+    auto checkOrder = [&](float z0, float z1, unsigned firstActor) {
+        SortOrderedSections(sections, materials, [&](unsigned actor) { return actor == 0 ? z0 : z1; });
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            check(sections[i].actor == (i < 2 ? firstActor : 1 - firstActor));
+            check(materials.entries[sections[i].material].orderedLayer == int(i % 2));
+        }
+    };
+    checkOrder(2.f, 6.f, 1);
+    checkOrder(6.f, 2.f, 0);
+    checkOrder(3.f, 3.f, 0);
     std::cout << "Actor/material batching, shared materials and shuffled triangles PASS\n";
 }

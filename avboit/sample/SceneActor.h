@@ -66,6 +66,7 @@ struct SceneActor
     ActorType type = ActorType::Transparent;
     std::string name;
     unsigned firstRecord = 0, endRecord = 0, renderIndex = 0, material = 0;
+    unsigned materialCount = 1; // Contiguous material slots, in mesh section order.
     ActorVector position{}, rotation{}, homePosition{}, homeRotation{}, lower{}, upper{};
     bool enabled = true, animate = false;
     float lightIntensity = 0;

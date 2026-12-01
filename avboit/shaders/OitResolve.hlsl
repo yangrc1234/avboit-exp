@@ -122,13 +122,16 @@ struct OrderedAccumulation
     if (i.depth >= LoadOpaqueViewDepth(pixel)) discard;
     float alpha = OrderedAlpha(i);
     if (alpha <= 0.) discard;
-    float3 t = SampleSurfaceTransmittance(uv, i.depth);
+    float3 t = OrderedVisibility(uv, i.depth);
+    float visibility = max(t.r, max(t.g, t.b));
+    if (visibility == 0.) discard; // Suppress every OM operation, including destination attenuation and tau.
+    float blendAlpha = alpha * visibility;
     float3 radiance = SurfaceRadiance(i, uv, alpha, t);
     OrderedAccumulation o;
-    o.numerator = float4(radiance, alpha);
-    o.denominator = float4(alpha * t, alpha);
+    o.numerator = float4(radiance, blendAlpha);
+    o.denominator = float4(alpha * t, blendAlpha);
     o.totalTau = TransmittanceToOpticalDepth(1. - alpha);
-    o.backNumerator = float4(BehindInterface(pixel, i.position.z) ? radiance : 0., alpha);
+    o.backNumerator = float4(BehindInterface(pixel, i.position.z) ? radiance : 0., blendAlpha);
     return o;
 }
 Texture2D<uint> ScreenTiles : register(t30);

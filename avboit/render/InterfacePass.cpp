@@ -36,6 +36,9 @@ void InterfacePass::Create(nvrhi::IDevice *device, const InterfaceInputs &inputs
     using B = nvrhi::BindingSetItem;
     auto bindings = nvrhi::BindingSetDesc()
                         .addItem(B::TypedBuffer_SRV(0, inputs.vertices, nvrhi::Format::UNKNOWN, inputs.vertexRange))
+                        .addItem(B::TypedBuffer_SRV(1, inputs.depthWarp))
+                        .addItem(B::Texture_SRV(2, inputs.transmittance))
+                        .addItem(B::Sampler(0, inputs.linear))
                         .addItem(B::Texture_SRV(3, inputs.opaqueColorDepth))
                         .addItem(B::Texture_SRV(24, inputs.opaqueHardwareDepth))
                         .addItem(B::Texture_SRV(25, inputs.frostNormal))
