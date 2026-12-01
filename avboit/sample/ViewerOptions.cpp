@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "sample/ViewerOptions.h"
+#include "sample/StressFixtures.h"
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -277,7 +278,7 @@ ViewerOptions ParseViewerOptions(int argc, const char *const *argv)
         else if (arg == "--shell-offset-bins")
             options.shellOffsetBins = ReadFloat(arg, value(), -4.f, 4.f);
         else if (arg == "--stress")
-            options.stressPreset = ReadInteger(arg, value(), 0, 34);
+            options.stressPreset = ReadInteger(arg, value(), 0, StressPresetCount - 1);
         else if (arg == "--camera-preset")
             options.cameraPreset = ReadInteger(arg, value(), 0, 11);
         else if (arg == "--benchmark")
@@ -381,7 +382,7 @@ Scene and materials:
   --magazine-neighbours     Scene 34: add ordinary RGB panes before and behind the groups
   --group-weight 0..8       Scene 34: depth-weight falloff in stops (default 4)
   --group-depth-range M     Scene 34: shared depth span, .05..10 metres (default 2)
-  --stress 0..34             Stress preset (26: noise shell; 27/28: silhouette; 29/30: eight layers; 31: zero spread; 32: flattened cubes; 33: third-layer halo; 34: folded magazine); also in ImGui Test case
+  --stress 0..35             Stress preset (26: noise shell; 27/28: silhouette; 29/30: eight layers; 31: zero spread; 32: flattened cubes; 33: third-layer halo; 34: folded magazine; 35: ordered frost shells); also in ImGui Test case
   --sun-intensity N          Sponza sun irradiance (0..12), default 2
   --spot-intensity N         Sponza dynamic spotlight intensity (0..500), default 80
   --volume-temporal-dither  Animate raymarch sample phases (requires final TAA)

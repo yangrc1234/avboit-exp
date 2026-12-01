@@ -84,7 +84,8 @@ void RasterBounds(uint3 group, uint lane, bool schedule)
     int2 end = min(int2(oitSize), int2(ceil(float2(projectedRectangle.zw) / oitPitch)));
     uint2 extent = uint2(max(end - first, 0));
     uint xyCount = extent.x * extent.y;
-    if (xyCount > 0)
+    // Negative upper.w marks an ordered surface: keep screen/frost tiles, leave LUT occupancy untouched.
+    if (xyCount > 0 && Bounds[4 + group.x * 2].w >= 0.)
     {
         for (uint z = sliceRange.x + lane; z <= sliceRange.y; z += 64)
             InterlockedOr(Masks[z], 1u);

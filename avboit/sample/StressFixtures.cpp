@@ -41,7 +41,8 @@ const char *StressPresetName(unsigned preset)
                                   "XY min / zero-transmittance spread",
                                   "Nested cubes / flattened OIT ordering",
                                   "Third-layer halo / front glass and middle silhouettes",
-                                  "Folded transparent magazine / self-overlap"};
+                                  "Folded transparent magazine / self-overlap",
+                                  "Ordered frost shells / AVBOIT comparison"};
     return names[preset < StressPresetCount ? preset : 0];
 }
 StressFixture BuildStressFixture(unsigned preset)
@@ -340,7 +341,9 @@ StressFixture BuildStressFixture(unsigned preset)
                 front.color = {.08f, .18f, .3f, 1};
             }
     }
-    if (preset == 26 || preset == 32 || preset == 34)
+    if (preset == 35)
+        result.volumes.push_back({{1.35f, -.05f, 3.2f}, {.62f, .85f, .48f}, {3.f, 3.f, 3.f}, {1.4f, 1.5f, 1.6f}, true});
+    if (preset == 26 || preset == 32 || preset == 34 || preset == 35)
         result.opaque.push_back({{0, 0, 7}, {10, 0, 0}, {0, 10, 0}, {.035f, .045f, .055f, 1}, {0, 0, 0}, 0});
     return result;
 }

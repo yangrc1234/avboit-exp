@@ -44,7 +44,8 @@ class OitResolve
 {
   public:
     void Create(nvrhi::IDevice *device, const OitResolveInputs &inputs);
-    void RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws, unsigned activeBrickCount,
+    void RecordAccumulation(nvrhi::ICommandList *commands, const std::vector<GeometryDraw> &draws,
+                                    const std::vector<GeometryDraw> &orderedDraws, unsigned activeBrickCount,
                             const AccumulationTiming &timing = {}) const;
     void RecordResolve(nvrhi::ICommandList *commands, bool poison = false) const;
     nvrhi::ITexture *MarchCounters() const { return m_lowTargets[0] ? m_lowTargets[0].Get() : m_numerator.Get(); }
@@ -70,7 +71,8 @@ class OitResolve
     std::array<nvrhi::TextureHandle, 4> m_lowTargets;
     std::vector<nvrhi::GraphicsPipelineHandle> m_lowPipelines;
     nvrhi::BufferHandle m_indices;
-    std::vector<nvrhi::GraphicsPipelineHandle> m_accumulationPipelines;
+    std::vector<nvrhi::GraphicsPipelineHandle> m_accumulationPipelines, m_orderedPipelines;
+    Pass m_additiveUpsample;
     nvrhi::TextureHandle m_proxyStencil;
     nvrhi::GraphicsPipelineHandle m_proxyMark;
     nvrhi::TextureHandle m_cornerLight;

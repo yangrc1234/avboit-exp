@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Native DX12 raster baseline. All pass transitions are visible in Render().
+#include <iterator>
+#include <tuple>
 #include "VolumeAsset.h"
 #include "VolumeSequence.h"
 #include <future>
@@ -85,7 +87,7 @@ class NativeViewer : public app::IRenderPass
     static constexpr unsigned JangaFxDemo = avboit::StressPresetCount + 3;
     std::string demoAssetError;
     // Public demos are deliberately separate from the CLI regression fixture IDs.
-    static constexpr std::array<unsigned, 11> DemoChoices = {0,
+    static constexpr std::array<unsigned, 12> DemoChoices = {0,
                                                              1,
                                                              18,
                                                              avboit::StressPresetCount,
@@ -95,7 +97,8 @@ class NativeViewer : public app::IRenderPass
                                                              24,
                                                              JangaFxDemo,
                                                              32,
-                                                             34};
+                                                             34,
+                                                             35};
     std::array<ImVec2, JangaFxDemo + 1> uiDemoChoices;
     float uiScrollRequest = 0; // UI interaction tests can request normal scrolling.
     std::unique_ptr<engine::ShaderFactory> shaders;
@@ -175,7 +178,7 @@ class NativeViewer : public app::IRenderPass
         opaqueIndexBuffer;
     std::vector<F4> submittedVertices;
     std::vector<unsigned> interfaceIndices, geometryIndices, opaqueFirstRecords;
-    std::vector<avboit::GeometryDraw> interfaceDraws, geometryDraws, opaqueDraws;
+    std::vector<avboit::GeometryDraw> interfaceDraws, geometryDraws, orderedDraws, opaqueDraws;
     bool interfaceSelectionDirty = true, interfaceFrostEnabled = false;
     // Borrowed outputs, refreshed after volume recreation.
     nvrhi::IBuffer *masks = nullptr, *warp = nullptr, *extinction = nullptr, *physicalMasks = nullptr;
@@ -471,6 +474,14 @@ class NativeViewer : public app::IRenderPass
                                 geometryDraws.end());
             interfaceDraws.erase(std::remove_if(interfaceDraws.begin(), interfaceDraws.end(), disabled),
                                  interfaceDraws.end());
+            orderedDraws.clear();
+            auto ordered = [&](const avboit::GeometryDraw &d) { return materials.entries[d.material].orderedLayer >= 0; };
+            std::copy_if(geometryDraws.begin(), geometryDraws.end(), std::back_inserter(orderedDraws), ordered);
+            geometryDraws.erase(std::remove_if(geometryDraws.begin(), geometryDraws.end(), ordered), geometryDraws.end());
+            std::sort(orderedDraws.begin(), orderedDraws.end(), [&](const auto &a, const auto &b) {
+                return std::tie(materials.entries[a.material].orderedLayer, a.actor, a.material) <
+                       std::tie(materials.entries[b.material].orderedLayer, b.actor, b.material);
+            });
             interfaceSelectionDirty = false;
             interfaceFrostEnabled = useFrost;
         }
@@ -504,7 +515,7 @@ class NativeViewer : public app::IRenderPass
             // Mark special-surface kinds without expanding their screen bounds.
             projected[3 + object * 2][3] = float(((support || material.value.ScalarExtinction()) ? 0u : 1u) | (hasFrost ? 2u : 0u) |
                                                  ((!hasFrost && displacement > 0) ? 4u : 0u) | (objectMip << 3));
-            projected[4 + object * 2][3] = flatDepth(objectMaterials[object]);
+            projected[4 + object * 2][3] = material.value.orderedLayer >= 0 ? -1.f : flatDepth(objectMaterials[object]);
             F3 low = {1e30f, 1e30f, 1e30f}, high = {-1e30f, -1e30f, -1e30f};
             if (std::find(viewObjects.begin(), viewObjects.end(), object) != viewObjects.end())
             {
@@ -1292,7 +1303,7 @@ class NativeViewer : public app::IRenderPass
             sceneGlassPanes = false; // Sphere presets remain isolated; UI toggles are independent.
         sphereRoughness = index == sphereCase + 1 ? .55f : 0.f;
         calibrationBoard = glassSphere;
-        emissiveBalls = index != 17 && index != 34 && index != JangaFxDemo;
+        emissiveBalls = index != 17 && index != 34 && index != 35 && index != JangaFxDemo;
         emissiveFront = false;
         showSmoke = true;
         vfx = index == shockCase;
@@ -1377,6 +1388,9 @@ class NativeViewer : public app::IRenderPass
             ImGui::TextWrapped(
                 "Three depth layers: broad dark front glass, small middle silhouettes, bright rear glass. Inspect the "
                 "dark outline just outside the middle layer. Toggle T-LUT XY min-filter under Quality / OIT sampling.");
+        if (stressPreset == 35)
+            ImGui::TextWrapped("Same geometry and noise mask. Left: AVBOIT. Center: ordered core then frost shell. "
+                               "Right: same ordered materials behind a local smoke volume.");
         if (stressPreset == 34)
         {
             ImGui::TextWrapped(
@@ -1934,6 +1948,7 @@ class NativeViewer : public app::IRenderPass
         opaqueFirstRecords.clear();
         opaqueDraws.clear();
         geometryDraws.clear();
+        orderedDraws.clear();
         geometryIndices.clear();
         uploadedFixtureTime = 0;
         uploadedOrder = 0;
@@ -1966,7 +1981,10 @@ class NativeViewer : public app::IRenderPass
             frostSampler = device->createSampler(
                 nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Wrap));
         }
-        if ((stressPreset == 24 || stressPreset == 25) && !volumeDensity)
+        auto fixture = avboit::BuildStressFixture(stressPreset);
+        bool needsDensity = std::any_of(fixture.volumes.begin(), fixture.volumes.end(),
+                                        [](const auto &volume) { return volume.textured; });
+        if (needsDensity && !volumeDensity)
         {
             engine::TextureCache cache(device, fs, nullptr);
             auto path = app::GetDirectoryWithExecutable() /
@@ -1980,7 +1998,7 @@ class NativeViewer : public app::IRenderPass
             device->executeCommandList(commands);
             device->waitForIdle();
         }
-        if (stressPreset != 24 && stressPreset != 25)
+        if (!needsDensity)
             volumeDensity = nullptr;
         CreateBakedSmokeResources();
         if (useDefaultVolumeStep)
@@ -2032,7 +2050,6 @@ class NativeViewer : public app::IRenderPass
         if (calibrationBoard)
             for (const auto &q : avboit::BuildInversionBoard().opaque)
                 Quad(q.center, q.x, q.y, q.color, q.transmission, q.kind, false);
-        auto fixture = avboit::BuildStressFixture(stressPreset);
         for (int layer = 1; stressPreset == 24 && layer < vdbStack; ++layer)
         {
             auto smoke = fixture.volumes.front();
@@ -2044,7 +2061,7 @@ class NativeViewer : public app::IRenderPass
         for (const auto &q : fixture.opaque)
             Quad(q.center, q.x, q.y, q.color, q.transmission, q.kind, false);
         opaqueVertices = unsigned(vertices.size() / 4);
-        if (stressPreset == 26 || stressPreset == 32 || stressPreset == 34)
+        if (stressPreset == 26 || stressPreset == 32 || stressPreset == 34 || stressPreset == 35)
         {
             // Each pair has separate inner and outer actors/materials/draws.
             // The magazine and cube cases vary yaw; the noise shell varies its gap.
@@ -2055,8 +2072,8 @@ class NativeViewer : public app::IRenderPass
                     F3 center = {(float(pair) - 1.f) * 1.9f, useSponza ? 1.75f : 0.f, 4.5f};
                     unsigned first = unsigned(vertices.size());
                     objectFirstRecords.push_back(first);
-                    if (stressPreset == 34)
-                        avboit::AppendFoldedMagazine(vertices, center, 15.f + float(pair) * 30.f, layer == 1);
+                    if (stressPreset == 34 || stressPreset == 35)
+                        avboit::AppendFoldedMagazine(vertices, center, stressPreset == 35 ? 30.f : 15.f + float(pair) * 30.f, layer == 1);
                     else if (stressPreset == 32)
                         avboit::AppendLayeredCube(vertices, center, float(pair) * 30.f, layer == 1);
                     else
@@ -2218,7 +2235,7 @@ class NativeViewer : public app::IRenderPass
                 actors[7].name = "External background / red RGB glass";
             }
         }
-        if (stressPreset == 26 || stressPreset == 32)
+        if (stressPreset == 26 || stressPreset == 32 || stressPreset == 35)
         {
             const char *gaps[] = {"0 cm", "1 cm", "5 cm"};
             for (unsigned index = 0; index < 6; ++index)
@@ -2234,6 +2251,15 @@ class NativeViewer : public app::IRenderPass
                 material.flatAnchorActor = stressPreset == 32 && flattenShell ? int(index & ~1u) : -1;
                 material.flatLayer = outer ? 1u : 0u;
                 material.cameraOffsetBins = outer ? (stressPreset == 32 ? 1.f : initialShellOffset) : 0;
+                if (stressPreset == 35)
+                {
+                    const char *placement[] = {"Left / AVBOIT", "Center / ordered", "Right / ordered + smoke"};
+                    actor.name = std::string(placement[index / 2]) + (outer ? " / frost shell" : " / striped core");
+                    material.orderedLayer = index < 2 ? -1 : int(outer);
+                    material.cameraOffsetBins = 0;
+                    float t = outer ? .14f : .08f;
+                    material.transmission = {t, t, t, outer ? .55f : 0.f};
+                }
                 for (unsigned v = actor.firstRecord; v < actor.endRecord; v += 4)
                     for (unsigned c = 0; c < 3; ++c)
                     {
@@ -2258,9 +2284,9 @@ class NativeViewer : public app::IRenderPass
             }
         if (!objectMaterials.empty())
         {
-            unsigned initialActor = stressPreset == 26 || stressPreset == 32 ? 1u : 0u;
+            unsigned initialActor = stressPreset == 35 ? 3u : stressPreset == 26 || stressPreset == 32 ? 1u : 0u;
             for (unsigned actor = 0; actor < objectMaterials.size(); ++actor)
-                if (materials.entries[objectMaterials[actor]].kind >= 5)
+                if (stressPreset != 35 && materials.entries[objectMaterials[actor]].kind >= 5)
                 {
                     initialActor = actor;
                     break;
@@ -2447,9 +2473,12 @@ class NativeViewer : public app::IRenderPass
         commonShaders.interfacePixel = Shader("interfacePixel", nvrhi::ShaderType::Pixel);
         commonShaders.accumulationPixel = Shader("accumulationPixel", nvrhi::ShaderType::Pixel);
         commonShaders.distortionPixel = Shader("vfxPixel", nvrhi::ShaderType::Pixel);
+        auto orderedPixel = Shader("orderedPixel", nvrhi::ShaderType::Pixel, "shaders/OitResolve.hlsl");
         for (const auto &material : materials.entries)
         {
             auto shaders = commonShaders;
+            if (material.kind == 2 && !marchHeatmap && !volumeMarchStats)
+                shaders.orderedPixel = orderedPixel;
             shaders.cullMode =
                 material.kind == 4 || material.surfacePattern != 0 || (stressPreset == 34 && material.kind == 2)
                     ? nvrhi::RasterCullMode::Back
@@ -2787,6 +2816,7 @@ class NativeViewer : public app::IRenderPass
             frame.poisonExtinction = poisonExtinction;
             frame.interfaceDraws = interfaceDraws;
             frame.geometryDraws = geometryDraws;
+            frame.orderedDraws = orderedDraws;
             if (UseVsClassification() && uploadedSmokeFrame >= 0)
                 frame.activeBrickCount = volumeSequence.frames.at(uploadedSmokeFrame).back();
             frame.poisonResolve = poisonResolve;

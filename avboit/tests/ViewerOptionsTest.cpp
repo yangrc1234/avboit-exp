@@ -21,6 +21,7 @@ int main()
     try
     {
         auto defaults = Parse({});
+        Require(Parse({"--stress", "35"}).stressPreset == 35);
         Require(defaults.vdbBudget == avboit::VdbBudget::Standard);
         const auto low = Parse({"--vdb-budget", "low"});
         Require(low.vdbBudget == avboit::VdbBudget::Low);
@@ -144,7 +145,7 @@ int main()
                  {"--sphere-ior", "0.9"},
                  {"--refraction-gain", "5"},
                  {"--stress", "-1"},
-                 {"--stress", "35"},
+                 {"--stress", "36"},
                  {"--lut-min-retain", "-0.1"},
                  {"--lut-min-retain", "1.1"},
                  {"--magazine-order", "3"},

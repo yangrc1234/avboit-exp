@@ -28,7 +28,7 @@ float EffectiveMaterial::FrostTheta() const
 }
 bool EffectiveMaterial::SupportsCameraOffset() const
 {
-    return value.kind == 1 || (value.kind == 2 && value.transmission[3] <= 0 && MaximumDisplacement() == 0);
+    return value.orderedLayer < 0 && (value.kind == 1 || (value.kind == 2 && value.transmission[3] <= 0 && MaximumDisplacement() == 0));
 }
 float EffectiveMaterial::OitCameraOffsetBins() const
 {
@@ -104,7 +104,7 @@ std::vector<MaterialRecord> MaterialTable::GpuRecords(const MaterialDefaults &de
                            m.kind == 2 ? m.patternScale : m.vfxPhase});
         records.push_back(
             {Resolve(i, defaults).OitCameraOffsetBins(), 0, float(m.flatLayer), float(m.flatAnchorActor + 1)});
-        records.push_back({std::clamp(m.flatWeightStrength, 0.f, 8.f), std::max(m.flatDepthRange, .01f), 0, 0});
+        records.push_back({std::clamp(m.flatWeightStrength, 0.f, 8.f), std::max(m.flatDepthRange, .01f), float(m.orderedLayer + 1), 0});
     }
     return records;
 }

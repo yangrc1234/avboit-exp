@@ -26,6 +26,7 @@ struct TransparencyMaterial
     unsigned flatLayer = 0;       // 0 inner, 1 outer (one bin toward camera).
     float flatWeightStrength = 0; // 0: uniform; positive: front-to-back falloff in stops across flatDepthRange.
     float flatDepthRange = 2.f;   // World-space depth span centred on the shared anchor.
+    int orderedLayer = -1; // Nonnegative layers blend back-to-front, in increasing order.
     float patternScale = 6;       // Material-local noise frequency.
     bool ScalarExtinction() const;
 };

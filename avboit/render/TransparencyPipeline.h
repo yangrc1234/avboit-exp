@@ -51,7 +51,7 @@ struct TransparencyFrame
     bool sparseBlur = true, cubic = true;
     unsigned lastBlurMip = 5;
     bool zeroDepth = false;
-    std::vector<GeometryDraw> interfaceDraws, geometryDraws;
+    std::vector<GeometryDraw> interfaceDraws, geometryDraws, orderedDraws;
     std::vector<unsigned> distortionBatches;
 };
 

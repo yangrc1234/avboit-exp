@@ -28,7 +28,7 @@ struct Varyings
     float depth : DEPTH;
     nointerpolation float cameraOffsetBins : CAMERA_OFFSET;
     nointerpolation float2 flatOrdering : FLAT_ORDERING; // anchor view depth, layer; depth=0 disables.
-    nointerpolation float2 flatWeight : FLAT_WEIGHT;     // strength (stops), world-space depth span.
+    nointerpolation float3 flatWeight : FLAT_WEIGHT;     // Depth weight, depth span, ordered layer plus one.
     float4 color : COLOR;
     float3 transmission : TRANSMISSION;
     float2 local : TEXCOORD;
@@ -57,7 +57,7 @@ Varyings meshVertex(uint id : SV_VertexID)
     o.depth = p.z;
     o.cameraOffsetBins = Materials[material + 4].x;
     o.flatOrdering = Materials[material + 4].yz;
-    o.flatWeight = Materials[material + 5].xy;
+    o.flatWeight = Materials[material + 5].xyz; // z: ordered layer plus one, zero for AVBOIT.
     o.color = Materials[material];
     o.transmission = Materials[material + 1].rgb;
     o.roughness = Materials[material + 1].w;
@@ -121,6 +121,11 @@ float3 Opacity(Varyings i)
         coverage *= .78 + .22 * sin(i.local.x * 8. + sin(i.local.y * 6.));
     }
     return saturate(coverage * (1. - i.transmission));
+}
+// Hardware source-alpha blending has one destination factor for all RGB channels.
+float OrderedAlpha(Varyings i)
+{
+    return dot(Opacity(i), float3(.2126, .7152, .0722));
 }
 float3 WorldRay(float2 uv)
 {

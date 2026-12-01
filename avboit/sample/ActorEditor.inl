@@ -722,6 +722,17 @@ void DrawActorEditor()
     {
         avboit::DrawMaterialEditor(materials, MaterialDefaults(), selectedMaterial);
         auto &ordering = materials.entries[selectedMaterial];
+        if (ordering.kind == 2)
+        {
+            bool ordered = ordering.orderedLayer >= 0;
+            if (ImGui::Checkbox("Ordered alpha blending", &ordered))
+                ordering.orderedLayer = ordered ? 0 : -1;
+            if (ordered)
+            {
+                ImGui::SliderInt("Draw order (later on top)", &ordering.orderedLayer, 0, 31);
+                ImGui::TextDisabled("Scalar alpha. Reads scene T-LUT; skips extinction splat.");
+            }
+        }
         if (materials.Resolve(unsigned(selectedMaterial), MaterialDefaults()).SupportsCameraOffset())
         {
             int anchor = ordering.flatAnchorActor;

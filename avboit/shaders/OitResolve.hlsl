@@ -46,6 +46,18 @@ float3 SampleReceiverPlaneTransmittance(float2 uv, float deviceDepth, float2 dep
     }
     return result;
 }
+float3 SurfaceRadiance(Varyings i, float2 uv, float3 alpha, float3 t)
+{
+    float3 radiance =
+        (i.kind == 4 || (i.kind == 2 && i.sphere.w < -1.5) ? SphereSurfaceLight(i, uv) : i.color.rgb * alpha) * t;
+    if (i.kind == 2 && i.effect.x > 0)
+    {
+        float light = .25 + .75 * saturate(dot(normalize(i.surfaceNormal), normalize(float3(-.4, .7, -.6))));
+        float stripes = i.effect.x == 2 ? .5 + .5 * smoothstep(-.2, .2, sin(i.materialLocal.y * 24.)) : 1.;
+        radiance = i.color.rgb * (light * stripes) * alpha * t;
+    }
+    return radiance;
+}
 [earlydepthstencil] Accumulation accumulationPixel(Varyings i)
 {
     // Evaluate before material clipping or per-pixel opaque rejection.
@@ -77,14 +89,7 @@ float3 SampleReceiverPlaneTransmittance(float2 uv, float deviceDepth, float2 dep
     // shortcut below preserves tau; hardware zero-T depth rejection does not.
     o.totalTau = TransmittanceToOpticalDepth(1. - alpha);
     [branch] if ((uint(Camera[7].w) & 1u) != 0 && all(t == 0)) return o;
-    o.numerator =
-        (i.kind == 4 || (i.kind == 2 && i.sphere.w < -1.5) ? SphereSurfaceLight(i, uv) : i.color.rgb * alpha) * t;
-    if (i.kind == 2 && i.effect.x > 0)
-    {
-        float light = .25 + .75 * saturate(dot(normalize(i.surfaceNormal), normalize(float3(-.4, .7, -.6))));
-        float stripes = i.effect.x == 2 ? .5 + .5 * smoothstep(-.2, .2, sin(i.materialLocal.y * 24.)) : 1.;
-        o.numerator = i.color.rgb * (light * stripes) * alpha * t;
-    }
+    o.numerator = SurfaceRadiance(i, uv, alpha, t);
     o.denominator = alpha * t;
     bool behind = BehindInterface(uint2(i.position.xy), i.position.z);
     if (i.cameraOffsetBins != 0 || i.flatOrdering.x > 0.)
@@ -101,7 +106,32 @@ float3 SampleReceiverPlaneTransmittance(float2 uv, float deviceDepth, float2 dep
     o.numerator = 0;
 #endif
     return o;
-} Texture2D<uint> ScreenTiles : register(t30);
+}
+
+struct OrderedAccumulation
+{
+    float4 numerator : SV_Target0;
+    float4 denominator : SV_Target1;
+    float3 totalTau : SV_Target2;
+    float4 backNumerator : SV_Target3;
+};
+[earlydepthstencil] OrderedAccumulation orderedPixel(Varyings i)
+{
+    uint2 pixel = uint2(i.position.xy);
+    float2 uv = i.position.xy / float2(WIDTH, HEIGHT);
+    if (i.depth >= LoadOpaqueViewDepth(pixel)) discard;
+    float alpha = OrderedAlpha(i);
+    if (alpha <= 0.) discard;
+    float3 t = SampleSurfaceTransmittance(uv, i.depth);
+    float3 radiance = SurfaceRadiance(i, uv, alpha, t);
+    OrderedAccumulation o;
+    o.numerator = float4(radiance, alpha);
+    o.denominator = float4(alpha * t, alpha);
+    o.totalTau = TransmittanceToOpticalDepth(1. - alpha);
+    o.backNumerator = float4(BehindInterface(pixel, i.position.z) ? radiance : 0., alpha);
+    return o;
+}
+Texture2D<uint> ScreenTiles : register(t30);
 Texture2D<float2> InterfaceOffset : register(t14);
 
 float4 backgroundPixel(Fullscreen i) : SV_Target0

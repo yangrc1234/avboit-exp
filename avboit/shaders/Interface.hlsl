@@ -72,7 +72,14 @@ InterfaceOutput interfacePixel(Varyings i)
     if (sigma <= 0 && i.distortion == 0)
         discard;
     InterfaceOutput o;
-    o.surface = float4(i.transmission, sigma);
+    float3 transmission = i.transmission;
+    if (i.flatWeight.z > 0. || (i.kind == 2 && i.effect.x == 1))
+    {
+        float3 alpha = i.flatWeight.z > 0. ? OrderedAlpha(i) : Opacity(i);
+        if (all(alpha <= 0.)) discard; // An uncovered shell texel cannot select the frost interface.
+        transmission = 1. - alpha;
+    }
+    o.surface = float4(transmission, sigma);
     if (opaqueOccluded)
     {
         o.offset = 0;

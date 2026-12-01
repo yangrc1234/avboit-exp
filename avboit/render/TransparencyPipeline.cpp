@@ -209,7 +209,7 @@ void TransparencyPipeline::Record(nvrhi::ICommandList *commands, const Transpare
          [&] { m_volume.RecordIntegration(commands, frame.denseExtinction, frame.lutMinFilter); });
     pass(Stage::ZeroDepth, "Zero-T indirect depth draw / VS neighborhood rejection",
          [&] { m_zero.RecordDepth(commands, frame.zeroDepth); });
-    m_resolve.RecordAccumulation(commands, frame.geometryDraws, frame.activeBrickCount,
+    m_resolve.RecordAccumulation(commands, frame.geometryDraws, frame.orderedDraws, frame.activeBrickCount,
                                  {route(Stage::AccumulationClear), route(Stage::VolumeAccumulation),
                                   route(Stage::VolumeUpsample), route(Stage::Accumulation),
                                   route(Stage::BrickClassify)});
