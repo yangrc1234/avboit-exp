@@ -18,7 +18,7 @@ float4 ProjectGroup(uint vertex, uint instance, out VolumeVaryings actor)
     {
         uint3 b = brick + uint3(k & 1u, (k >> 1u) & 1u, k >> 2u);
         if (all(b < VdbGrid))
-            occupied |= VdbEntry(b.x + VdbGrid.x * (b.y + VdbGrid.y * b.z)) != 0;
+            occupied |= SmokeBrickPresent(b);
     }
     if (!occupied)
         return float4(0, 0, 0, 1);

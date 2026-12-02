@@ -23,19 +23,26 @@ void VolumeSequence::Read(const std::filesystem::path &directory, unsigned reque
         reader.ReadFrame(lod, data);
         const unsigned grid = data[1] / 4;
         const unsigned cells = grid * grid * grid;
-        const unsigned payload = BrickTableEnd(cells);
-        if (data[4] != 8 || data[5] != payload || (data.size() - payload) % Q4BrickWords)
-            throw std::runtime_error("Invalid density brick table");
+        const unsigned payload = data[5];
+        unsigned records = 0;
+        for (unsigned g = Q4HeaderWords; g < payload; g += 3)
+        {
+            if (data[g] != records)
+                throw std::runtime_error("Invalid density group offset");
+            records += unsigned(std::bitset<32>(data[g + 1]).count() + std::bitset<32>(data[g + 2]).count());
+        }
+        if (records != (data.size() - payload) / Q4BrickWords)
+            throw std::runtime_error("Invalid density group masks");
         avboit::VdbRayHull hull;
         auto densityLo = hull.axisLo, densityHi = hull.axisHi;
         std::vector<uint32_t> activeIds;
-        for (uint64_t j = 0; j < cells; ++j)
+        unsigned validBricks = 0;
+        for (unsigned j = 0; j < cells; ++j)
         {
-            uint32_t index = cells > 65535 ? data[8 + j] : (data[8 + j / 2] >> ((j & 1) * 16)) & 65535;
-            if (uint64_t(data[5]) + uint64_t(index) * Q4BrickWords > data.size())
-                throw std::runtime_error("Invalid smoke brick index");
+            unsigned index = BrickEntry(data.data(), grid, j % grid, j / grid % grid, j / grid / grid);
             if (index)
             {
+                ++validBricks;
                 if (includeBrickIds)
                     activeIds.push_back(uint32_t(j));
                 hull.IncludeBrick(j, data.data() + 1);
@@ -44,6 +51,8 @@ void VolumeSequence::Read(const std::filesystem::path &directory, unsigned reque
                                     densityHi);
             }
         }
+        if (validBricks != records)
+            throw std::runtime_error("Density group marks bricks outside the grid");
         hull.axisLo = densityLo;
         hull.axisHi = densityHi;
         // The optional VS path reads active IDs from the tail of the uploaded frame.

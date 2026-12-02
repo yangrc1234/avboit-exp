@@ -62,28 +62,17 @@ Dense DownsampleDensity(const Dense &src, unsigned n)
 std::vector<uint32_t> EncodeBricks(const Dense &src, unsigned n)
 {
     using namespace DirectX::PackedVector;
-    const unsigned grid = n / 4, cells = grid * grid * grid, payload = BrickTableEnd(cells);
-    std::vector<uint32_t> out(payload);
-    out[0] = 1;
-    out[1] = out[2] = out[3] = n;
-    out[4] = 8;
-    out[5] = payload;
-    for (unsigned cell = 0; cell < cells; ++cell)
+    return BuildBrickFrame(n, [&](unsigned x, unsigned y, unsigned z, std::vector<uint32_t> &out)
     {
-        unsigned bx = 4 * (cell % grid), by = 4 * (cell / grid % grid), bz = 4 * (cell / grid / grid);
+        unsigned bx = 4 * x, by = 4 * y, bz = 4 * z;
         std::array<float, 125> values;
         for (unsigned i = 0; i < 125; ++i)
             values[i] = src[(std::min(bz + i / 25, n - 1) * n + std::min(by + i / 5 % 5, n - 1)) * n +
                             std::min(bx + i % 5, n - 1)];
         auto range = std::minmax_element(values.begin(), values.end());
         if (*range.second <= 0)
-            continue;
+            return false;
         const size_t record = out.size();
-        unsigned index = unsigned((record - payload) / Q4BrickWords) + 1;
-        if (cells > 65535)
-            out[8 + cell] = index;
-        else
-            out[8 + cell / 2] |= index << ((cell % 2) * 16);
         out.resize(record + Q4BrickWords);
         if (*range.second > 65504.f)
             throw std::runtime_error("Density exceeds Q4 range");
@@ -97,8 +86,8 @@ std::vector<uint32_t> EncodeBricks(const Dense &src, unsigned n)
         for (unsigned i = 0; i < 125 && span > 0; ++i)
             out[record + 1 + i / 8] |= uint32_t(std::clamp(std::lround((values[i] - low) * 15 / span), 0L, 15L))
                                        << ((i % 8) * 4);
-    }
-    return out;
+        return true;
+    });
 }
 // Six integrated density columns and the effective ambient optical depth share an 8 cubed field.
 void BakeLighting(const Dense &density, unsigned size, Dense &ambient, Dense &columns)

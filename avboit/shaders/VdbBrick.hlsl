@@ -236,10 +236,11 @@ BrickTargets MidpointBrick(Brick b, float2 uv, float3 ray, float3 velocity, floa
     BrickTargets o;
     float t = .5 * (interval.x + interval.y);
     float3 voxel = b.origin + velocity * t;
-    float sigma = BrickDensity(b, voxel) * b.sourceSigma.w;
+    float lengthInBrick = interval.y - interval.x;
+    float3 quarter = velocity * (.25 * lengthInBrick);
+    float sigma = .5 * (BrickDensity(b, voxel - quarter) + BrickDensity(b, voxel + quarter)) * b.sourceSigma.w;
     if (sigma <= 0.)
         discard;
-    float lengthInBrick = interval.y - interval.x;
     float3 weightPerMeter = sigma * SampleVolumeTransmittance(uv, t * rayZ);
     float3 source = b.sourceSigma.rgb;
     if (VolumeLights[4].y > 0.)

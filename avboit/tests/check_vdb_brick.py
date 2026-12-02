@@ -11,18 +11,21 @@ from check_vdb_compute import capture, root
 
 def uniform_frame(folder: Path, dimensions, empty=False):
     folder.mkdir(parents=True, exist_ok=True)
-    count = int(np.prod([(n + 3) // 4 for n in dimensions]))
-    table = np.zeros(2 * ((count + 1) // 2), dtype="<u2")
+    # These fixtures have full 4x4x4 brick groups. Alternate two encodings of density 0.5.
+    groups = int(np.prod([n // 16 for n in dimensions]))
+    table = np.zeros((groups, 3), dtype="<u4")
+    records = b""
     if not empty:
-        # Two different record addresses and affine encodings of density 0.5.
-        table[:count] = 1 + np.arange(count) % 2
-    header = struct.pack("<8I", 1, *dimensions, 8, 8 + len(table) // 2, 0, 0)
-    records = struct.pack("<ee", 0.25, 1.0) + bytes([0x55]) * 64
-    records += struct.pack("<ee", 0.5, 0.5) + bytes(64)
+        table[:, 0] = 64 * np.arange(groups)
+        table[:, 1:] = 0xFFFFFFFF
+        pair = struct.pack("<ee", 0.25, 1.0) + bytes([0x55]) * 64
+        pair += struct.pack("<ee", 0.5, 0.5) + bytes(64)
+        records = pair * (32 * groups)
+    header = struct.pack("<8I", 1, *dimensions, 8, 8 + table.size, 0, 0)
     payload = header + table.tobytes() + records
     asset = folder / "uniform.avol"
     asset.write_bytes(
-        struct.pack("<4s4IfI", b"AVOL", 1, 1, dimensions[0], 1, 60.0, len(payload) // 4)
+        struct.pack("<4s4IfI", b"AVOL", 3, 1, dimensions[0], 1, 60.0, len(payload) // 4)
         + payload
         + bytes(12)
     )

@@ -58,7 +58,7 @@ void main(uint3 corner : SV_DispatchThreadID)
         {
             uint3 cell = corner - uint3(i & 1, (i >> 1) & 1, i >> 2);
             if (all(cell < VdbGrid))
-                used |= VdbEntry(cell.x + VdbGrid.x * (cell.y + VdbGrid.y * cell.z)) != 0;
+                used |= SmokeBrickPresent(cell);
         }
         if (!used)
             return;

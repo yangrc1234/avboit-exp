@@ -4,6 +4,21 @@
 #include <openvdb/openvdb.h>
 #include <cstdio>
 
+// Cross the mask-word boundary and exercise the partial group at the grid edge.
+static bool CheckBrickGroups()
+{
+    const auto frame = avboit::BuildBrickFrame(20, [](unsigned x, unsigned y, unsigned z, auto &out) {
+        const bool occupied = (x == 3 && y == 3 && (z == 1 || z == 3)) ||
+                              (x == 0 && y == 0 && z == 2) || (x == 4 && y == 4 && z == 4);
+        if (occupied)
+            out.resize(out.size() + avboit::Q4BrickWords);
+        return occupied;
+    });
+    const auto entry = [&](unsigned x, unsigned y, unsigned z) { return avboit::BrickEntry(frame.data(), 5, x, y, z); };
+    return frame[9] == 0x80000000u && frame[10] == 0x80000001u &&
+           entry(3, 3, 1) == 1 && entry(0, 0, 2) == 2 && entry(3, 3, 3) == 3 &&
+           entry(4, 4, 4) == 4 && entry(4, 0, 0) == 0 && entry(0, 0, 0) == 0;
+}
 
 int main()
 {
@@ -11,6 +26,8 @@ int main()
     try
     {
         openvdb::initialize();
+        if (!CheckBrickGroups())
+            return 1;
         fs::create_directories("frames");
         for (int number : {10, 2})
         {
@@ -41,7 +58,7 @@ int main()
             for (unsigned i = 0; i < 2; ++i)
             {
                 r.ReadFrame(lod, frame);
-                unsigned first = frame[8] & 65535;
+                unsigned first = avboit::BrickEntry(frame.data(), frame[1] / 4, 0, 0, 0);
                 if (!first || frame[1] != (16u >> lod))
                     return 1;
                 // The maximum density distinguishes the two frames and is encoded as half.
@@ -69,7 +86,7 @@ int main()
             reader.ReadFrame(0, words);
             if (reader.header.size != 16 || words[6] != 0)
                 return 1;
-            const unsigned entry = (words[8 + (1 + 4 + 16) / 2] >> 16) & 65535;
+            const unsigned entry = avboit::BrickEntry(words.data(), words[1] / 4, 1, 1, 1);
             if (!entry)
                 return 1;
             const auto record = words[5] + (entry - 1) * avboit::Q4BrickWords;

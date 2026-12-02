@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "Q4Bricks.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,16 +16,10 @@ namespace avboit
 struct VolumeAssetHeader
 {
     char magic[4] = {'A', 'V', 'O', 'L'};
-    uint32_t version = 2, frames = 0, size = 128, lods = 2;
+    uint32_t version = 3, frames = 0, size = 128, lods = 2;
     float fps = 60.f;
 };
 static_assert(sizeof(VolumeAssetHeader) == 24);
-
-inline constexpr unsigned Q4BrickWords = 17;
-inline unsigned BrickTableEnd(unsigned cells)
-{
-    return 8 + (cells > 65535 ? cells : (cells + 1) / 2);
-}
 
 class VolumeAssetReader
 {
@@ -36,7 +31,7 @@ class VolumeAssetReader
     explicit VolumeAssetReader(const std::filesystem::path &path) : input(path, std::ios::binary)
     {
         if (!input.read(reinterpret_cast<char *>(&header), sizeof(header)) || std::string(header.magic, 4) != "AVOL" ||
-            (header.version != 1 && header.version != 2) || !header.frames || header.frames > 1024 ||
+            header.version != 3 || !header.frames || header.frames > 1024 ||
             !std::isfinite(header.fps) || header.fps <= 0 || header.size < 16 || header.size > 512 || !header.lods ||
             header.lods > 4 || header.size % (4u << (header.lods - 1)) || (header.size >> (header.lods - 1)) < 8)
             throw std::runtime_error("Invalid volume asset header: " + path.string());
@@ -48,10 +43,10 @@ class VolumeAssetReader
         for (unsigned i = 0; i < header.lods; ++i)
         {
             const unsigned n = header.size >> i, grid = n / 4, cells = grid * grid * grid;
+            const unsigned tableEnd = BrickTableEnd(grid);
             uint32_t count = 0;
             if (!input.read(reinterpret_cast<char *>(&count), 4) ||
-                count < BrickTableEnd(cells) ||
-                count > BrickTableEnd(cells) + Q4BrickWords * cells)
+                count < tableEnd || count > tableEnd + Q4BrickWords * cells || (count - tableEnd) % Q4BrickWords)
                 throw std::runtime_error("Invalid density frame length");
             if (i == lod)
             {
@@ -59,7 +54,7 @@ class VolumeAssetReader
                 if (!input.read(reinterpret_cast<char *>(words.data()), count * 4))
                     throw std::runtime_error("Truncated density frame");
                 if (words[0] != 1 || words[1] != n || words[2] != n || words[3] != n ||
-                    words[6] != 0)
+                    words[4] != Q4HeaderWords || words[5] != tableEnd || words[6] != 0)
                     throw std::runtime_error("Invalid density frame layout");
             }
             else
@@ -124,7 +119,7 @@ inline uint64_t MaxImportBytes(unsigned size, unsigned lods, unsigned frames)
     for (unsigned lod = 0; lod < lods; ++lod, size /= 2)
     {
         const unsigned grid = size / 4, cells = grid * grid * grid;
-        perFrame += sizeof(uint32_t) * uint64_t(1 + BrickTableEnd(cells) + Q4BrickWords * cells);
+        perFrame += sizeof(uint32_t) * uint64_t(1 + BrickTableEnd(grid) + Q4BrickWords * cells);
     }
     return sizeof(VolumeAssetHeader) + 12 + perFrame * frames;
 }
