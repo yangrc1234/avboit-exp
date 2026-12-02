@@ -3,9 +3,6 @@
 Texture2D<float4> Opaque : register(t3);
 #include "OpaqueDepth.hlsli"
 #include "FrostMaterial.hlsli"
-Buffer<uint> DepthWarp : register(t1);
-Texture3D<float4> TransmittanceLut : register(t2);
-#include "TransmittanceSampling.hlsli"
 float2 SolidSphereOffset(Varyings i, float2 uv)
 {
     const float ior = i.optics.x;
@@ -73,9 +70,6 @@ InterfaceOutput interfacePixel(Varyings i)
     // Reference pixels at 1440p: invariant to render resolution/dynamic scaling.
     float sigma = min(Camera[4].x, .5 * max((1440. / 1.15470054) * theta, 0.));
     if (sigma <= 0 && i.distortion == 0)
-        discard;
-    // A hidden ordered section must not select a frost surface or guide the volume upsample.
-    if (i.flatWeight.z > 0. && all(OrderedVisibility(i.position.xy / float2(WIDTH, HEIGHT), i.depth) == 0.))
         discard;
     InterfaceOutput o;
     if (i.flatWeight.z > 0. || (i.kind == 2 && i.effect.x == 1))

@@ -102,6 +102,20 @@ def main():
             np.testing.assert_allclose(ratio, np.broadcast_to(expected_t, ratio.shape), atol=0.012)
             print(f"{name} pane: measured HDR transmission {ratio.mean((0, 1))}")
 
+        # Interface selection depends on geometry and coverage even when smoke hides the shell.
+        dense_frost = ("--volume-extinction", "128", "--volume-half-res", "--no-zero-depth")
+        capture(*dense_frost)
+        np.testing.assert_array_equal(
+            texture(folder / "native-interface-depth.r32f", "<f4", 1)[roi][..., 0], depth
+        )
+
+        def shell_hdr():
+            return texture(folder / "native-composition.rgba16f", "<f2", 4)[y, x, :3].astype("f")
+
+        with_shell = shell_hdr()
+        capture(*dense_frost, "--hide-actor", "2")
+        frost_delta = np.abs(with_shell - shell_hdr()).max(axis=1)
+
         def snapshots(ys, xs):
             names = [
                 "numerator.raw",
@@ -117,7 +131,16 @@ def main():
         for resolution, quads in product(
             ("--volume-half-res", "--volume-full-res"), ("--no-zero-depth", "--zero-depth")
         ):
-            options = ("--volume-extinction", "128", resolution, quads)
+            # Isolate ordered blending: hiding a frost interface would also change the smoke upsample.
+            options = (
+                "--volume-extinction",
+                "128",
+                "--no-frost",
+                "--refraction-gain",
+                "0",
+                resolution,
+                quads,
+            )
             capture(*options)
             lut = read_lut()
             warp = np.fromfile(folder / "native-warp.u32", "<u4")
@@ -134,6 +157,12 @@ def main():
                     axis=1
                 )
             assert closed.sum() > 5000, closed.sum()
+            if resolution == "--volume-half-res" and quads == "--no-zero-depth":
+                delta = frost_delta[closed]
+                print(
+                    f"Frost enabled, closed pixels: {np.count_nonzero(delta)}/{delta.size} changed, "
+                    f"max HDR difference {delta.max():.5f}, mean {delta.mean():.5f}"
+                )
             ys, xs = y[closed], x[closed]
             assert not texture(folder / "native-interface-depth.r32f", "<f4", 1)[ys, xs].any()
             shown = snapshots(ys, xs)

@@ -14,7 +14,7 @@ optimizations or promise exact agreement with the paper. See
 | Physical occupancy | Bounds masks and mapping | Physical scalar/RGB occupied-slice masks |
 | Extinction clear / splat | Occupancy, transparent geometry, opaque depth | Packed integer extinction and overflow markers, atomically accumulated |
 | LUT integration | Extinction, occupancy, overflow | RGBA8 3D transmittance LUT, R32_UINT first-zero slice, candidate tile IDs and indirect draw count |
-| Interface prepass | Special-surface geometry/materials, opaque depth, scene T-LUT for ordered sections | Nearest D32 interface, R16F frost sigma, RG16F offset |
+| Interface prepass | Special-surface geometry/materials, opaque depth | Nearest D32 interface, R16F frost sigma, RG16F offset |
 | Zero-T depth | Candidates, first-zero slices and mapping | One indirect draw of conservative quads into SceneDepth; no PS or preparation pass |
 | OIT accumulation | All OIT geometry, SceneDepth, LUT, selected-interface depth | Full-resolution N, A, totalTau, BackN; four R11G11B10 MRTs by default |
 | B-prime resolve | Accumulations, LUT/interface and offset, opaque | RGBA16F refracted background cache, only on transparency tiles, without a pixel border |
@@ -67,8 +67,9 @@ Glass surface lighting is a separate fixture shading contribution.
 
 Ordered surface sections skip extinction splatting and read scene transmittance at their geometric depth.
 After volume upsampling and regular full-resolution accumulation, actors draw back to front and each
-actor draws its sections in authored order. An RGB-zero lookup suppresses the section in both the
-interface and accumulation passes. The section contributes RGB optical depth and premultiplied radiance.
+actor draws its sections in authored order. An RGB-zero lookup skips all accumulation writes for that fragment.
+The interface prepass selects by geometry, so a shell behind dense smoke can still guide volume upsampling.
+Visible fragments contribute RGB optical depth and premultiplied radiance.
 Destination blending of existing N, A and BackN uses one alpha for all channels. Stress case 35
 compares this path with regular AVBOIT, foreground smoke and a single tinted frost pane.
 

@@ -59,9 +59,6 @@ void TransparencyPipeline::Create(nvrhi::IDevice *device, const TransparencyInpu
     interfaceInputs.materials = inputs.materials;
     interfaceInputs.opaqueColorDepth = inputs.opaqueColorDepth;
     interfaceInputs.materialShaders = inputs.materialShaders;
-    interfaceInputs.depthWarp = m_volume.Warp();
-    interfaceInputs.transmittance = m_volume.Transmittance();
-    interfaceInputs.linear = inputs.linear;
     interfaceInputs.frostNormal = inputs.frostNormal;
     interfaceInputs.frostSampler = inputs.frostSampler;
     m_interface.Create(device, interfaceInputs);
